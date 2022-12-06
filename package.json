@@ -5,6 +5,8 @@
   "author": "Jamie Mason <jamie@foldleft.io> (https://github.com/JamieMason)",
   "bugs": "https://github.com/JamieMason/json-over-time/issues",
   "devDependencies": {
+    "@types/benchmark": "2.1.2",
+    "benchmark": "2.1.4",
     "fast-check": "3.3.0",
     "type-fest": "3.2.0",
     "typescript": "4.9.3",
@@ -15,6 +17,7 @@
   "license": "MIT",
   "repository": "JamieMason/json-over-time.git",
   "scripts": {
+    "bench": "yarn build && node dist/perf/bench.js",
     "build": "rm -rf ./dist && tsc --project .",
     "test": "vitest run"
   },
