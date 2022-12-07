@@ -7,6 +7,7 @@
   "devDependencies": {
     "@types/benchmark": "2.1.2",
     "benchmark": "2.1.4",
+    "deoptigate": "0.7.0",
     "fast-check": "3.3.0",
     "type-fest": "3.2.0",
     "typescript": "4.9.3",
@@ -19,6 +20,7 @@
   "scripts": {
     "bench": "yarn build && node dist/perf/bench.js",
     "build": "rm -rf ./dist && tsc --project .",
+    "profile": "scripts/profile.sh",
     "test": "vitest run"
   },
   "type": "module"
