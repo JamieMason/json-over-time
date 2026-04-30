@@ -1,21 +1,22 @@
 import Benchmark from 'benchmark';
 import type { Event, Suite } from 'benchmark';
 import { largeFile } from './lib/large-file.js';
-import { jsonOverTime } from '../index.js';
+import { ATTEMPTS } from '../attempts/registry.js';
 
-new Benchmark.Suite()
-  .add('JsonOverTime', function () {
-    const parser = jsonOverTime(() => {});
-    parser.onChunk(largeFile.bytes);
-    parser.onDone();
-  })
-  .add('JSON#parse (native)', function () {
-    JSON.parse(largeFile.json);
-  })
-  .on('cycle', function (event: Event) {
-    console.log(String(event.target));
-  })
+const suite = new Benchmark.Suite();
+for (const a of ATTEMPTS) {
+  suite.add(`[${a.id}] ${a.name}`, () => {
+    const p = a.factory(() => {});
+    p.onChunk(largeFile.bytes);
+    p.onDone();
+  });
+}
+suite.add('JSON#parse (native)', () => {
+  JSON.parse(largeFile.json);
+});
+suite
+  .on('cycle', (e: Event) => console.log(String(e.target)))
   .on('complete', function (this: Suite) {
-    console.log('Fastest is ' + this.filter('fastest').map('name'));
+    console.log('Fastest:', this.filter('fastest').map('name'));
   })
   .run({ async: true });

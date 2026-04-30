@@ -1,13 +1,15 @@
 import * as fc from 'fast-check';
 import { JsonValue } from 'type-fest';
 import { describe, expect, test } from 'vitest';
-import { jsonOverTime } from './index.js';
+import { ATTEMPTS } from './attempts/registry.js';
 
 type JsonEvent = [JsonValue, string];
 
 const encoder = new TextEncoder();
 
-describe('jsonOverTime', () => {
+describe.each(ATTEMPTS)('$id $name', (a) => {
+  const jsonOverTime = a.factory;
+
   function collectEvents(json: string): JsonEvent[] {
     const bytes = encoder.encode(json);
     const events: JsonEvent[] = [];
