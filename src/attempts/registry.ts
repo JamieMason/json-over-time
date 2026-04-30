@@ -1,5 +1,6 @@
 import type { JsonListenerV6 } from '../index.js';
 import { jsonOverTimeV00 } from './v00-baseline.js';
+import { jsonOverTimeV01 } from './v01-bulk-scan.js';
 
 export type AttemptStatus = 'baseline' | 'pending' | 'won' | 'lost' | 'parked';
 export interface Attempt {
@@ -12,6 +13,7 @@ export interface Attempt {
 
 export const ATTEMPTS: Attempt[] = [
   { id: 'v00', name: 'baseline (class)', plan: '', factory: jsonOverTimeV00, status: 'baseline' },
+  { id: 'v01', name: 'bulk-scan string runs', plan: '01-bulk-scan-string-runs.md', factory: jsonOverTimeV01, status: 'lost' },
 ];
 
 export const CHAMPION: Attempt = ATTEMPTS[0]!;
