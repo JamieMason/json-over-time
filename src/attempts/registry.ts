@@ -3,6 +3,8 @@ import { jsonOverTimeV00 } from './v00-baseline.js';
 import { jsonOverTimeV01 } from './v01-bulk-scan.js';
 import { jsonOverTimeV02 } from './v02-hoist-locals.js';
 import { jsonOverTimeV03 } from './v03-inline-dispatch.js';
+import { jsonOverTimeV04 } from './v04-unroll-on-baseline.js';
+import { jsonOverTimeV05 } from './v05-unroll-on-bulk-scan.js';
 
 export type AttemptStatus = 'baseline' | 'pending' | 'won' | 'lost' | 'parked';
 export interface Attempt {
@@ -18,6 +20,8 @@ export const ATTEMPTS: Attempt[] = [
   { id: 'v01', name: 'bulk-scan string runs', plan: '01-bulk-scan-string-runs.md', factory: jsonOverTimeV01, status: 'lost' },
   { id: 'v02', name: 'hoist this.* to locals', plan: '02-hoist-this-to-locals.md', factory: jsonOverTimeV02, status: 'lost' },
   { id: 'v03', name: 'inline dispatch into onChunk', plan: '03-inline-dispatch-into-onchunk.md', factory: jsonOverTimeV03, status: 'lost' },
+  { id: 'v04', name: 'unroll onChunk on baseline', plan: '04-loop-unrolling.md', factory: jsonOverTimeV04, status: 'lost' },
+  { id: 'v05', name: 'unroll structural path on bulk-scan', plan: '04-loop-unrolling.md', factory: jsonOverTimeV05, status: 'lost' },
 ];
 
 export const CHAMPION: Attempt = ATTEMPTS[0]!;
