@@ -10,12 +10,16 @@
   "type": "module",
   "scripts": {
     "bench": "yarn build && node dist/perf/bench.js",
+    "bench:isolated": "yarn build && scripts/bench-isolated.sh",
     "build": "rm -rf ./dist && tsc --project .",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
     "profile": "scripts/profile.sh",
+    "profile:cpu": "scripts/profile-cpu.sh",
+    "profile:heap": "scripts/profile-heap.sh",
+    "microbench": "yarn build && node --expose-gc dist/perf/microbench.js",
     "test": "vitest run"
   },
   "devDependencies": {
