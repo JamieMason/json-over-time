@@ -10,6 +10,8 @@ import { jsonOverTimeV07 } from './v07-cheaper-path.js';
 import { jsonOverTimeV08 } from './v08-minor-opts.js';
 import { jsonOverTimeV09 } from './v09-byte-class.js';
 import { jsonOverTimeV10 } from './v10-arity-shape.js';
+import { jsonOverTimeV11 } from './v11-combine-v07-v10.js';
+import { jsonOverTimeV12 } from './v12-specialised-classes.js';
 
 export type AttemptStatus = 'baseline' | 'pending' | 'won' | 'lost' | 'parked';
 export interface Attempt {
@@ -32,6 +34,8 @@ export const ATTEMPTS: Attempt[] = [
   { id: 'v08', name: 'drop throwaway frame allocation', plan: '07-minor-optimizations.md', factory: jsonOverTimeV08, status: 'lost' },
   { id: 'v09', name: 'byte-classification table', plan: '08-byte-classification-table.md', factory: jsonOverTimeV09, status: 'lost' },
   { id: 'v10', name: 'arity detection + path-skip', plan: '10-callback-arity-and-shape.md', factory: jsonOverTimeV10, status: 'won' },
+  { id: 'v11', name: 'arity skip + cached path prefix', plan: '11-combine-v07-v10.md', factory: jsonOverTimeV11, status: 'lost' },
+  { id: 'v12', name: 'specialised classes per arity', plan: '12-specialised-classes-per-arity.md', factory: jsonOverTimeV12, status: 'lost' },
 ];
 
 export const CHAMPION: Attempt = ATTEMPTS[10]!;

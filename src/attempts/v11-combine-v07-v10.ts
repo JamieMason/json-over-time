@@ -1,0 +1,694 @@
+import type { JsonValue } from 'type-fest';
+
+export type JsonListenerV6 = (value: JsonValue, path: string) => void;
+
+// ─── Byte constants ──────────────────────────────────────────────────────────
+// Hoisted to module scope so they aren't re-bound on every parser instantiation.
+
+const B_TAB = 0x09;
+const B_NEWLINE = 0x0a;
+const B_RETURN = 0x0d;
+const B_SPACE = 0x20;
+const B_DOUBLE_QUOTE = 0x22;
+const B_PLUS = 0x2b;
+const B_COMMA = 0x2c;
+const B_MINUS = 0x2d;
+const B_FULL_STOP = 0x2e;
+const B_FORWARD_SLASH = 0x2f;
+const B_ZERO = 0x30;
+const B_NINE = 0x39;
+const B_COLON = 0x3a;
+const B_UPPER_A = 0x41;
+const B_UPPER_E = 0x45;
+const B_UPPER_F = 0x46;
+const B_OPENING_SQ = 0x5b;
+const B_BACK_SLASH = 0x5c;
+const B_CLOSING_SQ = 0x5d;
+const B_LOWER_B = 0x62;
+const B_LOWER_E = 0x65;
+const B_LOWER_F = 0x66;
+const B_LOWER_N = 0x6e;
+const B_LOWER_R = 0x72;
+const B_LOWER_T = 0x74;
+const B_LOWER_U = 0x75;
+const B_OPENING_CURLY = 0x7b;
+const B_CLOSING_CURLY = 0x7d;
+
+// Hex digit parsing offsets
+const B_AT_SIGN = 0x40; // upper bound for '0'-'9' range (0x30..0x3F)
+const B_HEX_LOWER_A = 0x61; // lower bound of a-f hex range
+const B_HEX_LOWER_OFFSET = 0x57; // byte - 0x57 → 10..15 for 'a'-'f'
+const B_HEX_UPPER_OFFSET = 0x37; // byte - 0x37 → 10..15 for 'A'-'F'
+
+// Primitive keyword remaining bytes (the characters after the first one)
+const RUE_BYTES = new Uint8Array([0x72, 0x75, 0x65]); // "rue"
+const ALSE_BYTES = new Uint8Array([0x61, 0x6c, 0x73, 0x65]); // "alse"
+const ULL_BYTES = new Uint8Array([0x75, 0x6c, 0x6c]); // "ull"
+
+// ─── Pre-computed integer-to-string cache ────────────────────────────────────
+// Array index paths call String(idx) on every element. Pre-computed table
+// eliminates conversion for common case (indices 0–4095).
+const IDX_STR: string[] = Array.from({ length: 4096 }, (_, i) => String(i));
+
+// Shared across all parser instances (decode() without {stream:true} is stateless).
+const SHARED_DECODER = new TextDecoder('utf-8', { fatal: true });
+
+// ─── Parse states ────────────────────────────────────────────────────────────
+// Each state is an integer constant rather than a closure, allowing V8 to
+// compile the central dispatch switch as an efficient jump table.
+
+const enum State {
+  VALUE = 0, // expecting any value to start
+  STRING = 1, // inside string value or key body
+  STR_ESC = 2, // after \ in string
+  STR_HEX = 3, // parsing \uXXXX in string
+  STR_UTF8 = 4, // multi-byte UTF-8 continuation bytes in string
+  NUM_NEG = 5, // saw minus, expecting first digit
+  NUM_ZERO = 6, // saw leading zero
+  NUM_INT = 7, // non-zero integer digits
+  NUM_DOT = 8, // after decimal point, must see digit
+  NUM_FRAC = 9, // fractional digits
+  NUM_ESIGN = 10, // after e/E, expecting sign or digit
+  NUM_EXP = 11, // exponent digits
+  PRIM = 12, // parsing true / false / null keyword
+  OBJ_OPEN = 13, // after {: first entry — accepts } or "
+  OBJ_KEY_START = 14, // after comma in object: must see " (} is illegal)
+  OBJ_COLON = 15, // expecting :
+  OBJ_COMMA = 16, // after object value: , or }
+  ARR_OPEN = 17, // after [: first element — accepts ] or any value
+  ARR_COMMA = 18, // after array element: , or ]
+}
+
+// ─── Stack frame & free-list ─────────────────────────────────────────────────
+// Plain-object frames are returned to a free-list instead of being GC'd,
+// eliminating heap allocation pressure for deeply or repeatedly nested JSON.
+
+interface Frame {
+  isArray: boolean;
+  value: Record<string, unknown> | unknown[];
+  path: string;
+  // Cached `path + '.'` (or '' for root) — lets child paths be a single concat.
+  prefix: string;
+  key: string;
+}
+
+// ─── Parser class ─────────────────────────────────────────────────────────────
+// Methods live on the prototype (shared, no per-instance closure allocation).
+// All mutable state is declared in the constructor body in a fixed order so V8
+// produces one stable hidden class for every instance.
+
+export class JsonOverTimeV11 {
+  // Listener and its declared arity, captured once at construction.
+  // If the listener declares < 2 params it doesn't read `path`, so we skip
+  // path construction entirely and call through a one-arg site so V8 doesn't
+  // see an arity mismatch on the call.
+  private emit: JsonListenerV6;
+  private needsPath: boolean;
+
+  // ── Per-instance parse state ─────────────────────────────────────────────
+  private st: State;
+
+  // True while reading the bytes of an object key (rather than a string value).
+  // Lets the four STRING/STR_* states cover both keys and values, avoiding a
+  // parallel set of OBJ_KEY_* states.
+  private parsingKey: boolean;
+
+  // Container nesting stack (objects and arrays)
+  private stack: Frame[];
+  private stackTop: number;
+
+  // Path string for the value currently being parsed
+  private currentPath: string;
+
+  // ── String / key buffer ──────────────────────────────────────────────────
+  // Characters are written as raw UTF-8 bytes into a fixed buffer; the string
+  // is materialised exactly once via TextDecoder.decode() at the closing quote,
+  // avoiding O(n²) per-byte string concatenation.
+  private strBuf: Uint8Array; // 64 KiB covers all typical JSON strings
+  private strLen: number;
+
+  // ── Hex escape ────────────────────────────────────────────────────────────
+  private hexLeft: number;
+  private hexNum: number;
+
+  // ── UTF-8 multi-byte continuation tracking ────────────────────────────────
+  private utf8Left: number;
+
+  // ── Number accumulation buffer ────────────────────────────────────────────
+  private numBuf: Uint8Array; // numbers are at most ~20 chars
+  private numLen: number;
+
+  // ── Primitive keyword matching ────────────────────────────────────────────
+  private primExpected: Uint8Array;
+  private primLen: number;
+  private primIdx: number;
+  private primVal: boolean | null;
+
+  // ── Frame pool ────────────────────────────────────────────────────────────
+  private pool: Frame[];
+  private poolTop: number;
+
+  constructor(emit: JsonListenerV6) {
+    this.emit = emit;
+    this.needsPath = emit.length >= 2;
+    this.st = State.VALUE;
+    this.parsingKey = false;
+    this.stack = [];
+    this.stackTop = -1;
+    this.currentPath = '';
+    this.strBuf = new Uint8Array(65536);
+    this.strLen = 0;
+    this.hexLeft = 0;
+    this.hexNum = 0;
+    this.utf8Left = 0;
+    this.numBuf = new Uint8Array(64);
+    this.numLen = 0;
+    this.primExpected = RUE_BYTES;
+    this.primLen = 0;
+    this.primIdx = 0;
+    this.primVal = null;
+    this.pool = new Array<Frame>(64);
+    this.poolTop = -1;
+  }
+
+  // ── Frame pool ─────────────────────────────────────────────────────────────
+
+  private acquireFrame(isArray: boolean, value: Record<string, unknown> | unknown[], path: string): Frame {
+    let f: Frame;
+    if (this.poolTop >= 0) {
+      f = this.pool[this.poolTop--]!;
+    } else {
+      f = {
+        isArray: false,
+        value: Object.create(null) as Record<string, unknown>,
+        path: '',
+        prefix: '',
+        key: '',
+      };
+    }
+    f.isArray = isArray;
+    f.value = value;
+    f.path = path;
+    f.prefix = path ? path + '.' : '';
+    f.key = '';
+    return f;
+  }
+
+  private releaseFrame(f: Frame): void {
+    this.pool[++this.poolTop] = f;
+  }
+
+  // ── Helpers ────────────────────────────────────────────────────────────────
+
+  private parseHexDigit(b: number): number {
+    if (b >= B_ZERO && b < B_AT_SIGN) return b - B_ZERO;
+    if (b >= B_HEX_LOWER_A && b <= B_LOWER_F) return b - B_HEX_LOWER_OFFSET;
+    if (b >= B_UPPER_A && b <= B_UPPER_F) return b - B_HEX_UPPER_OFFSET;
+    throw new Error(`Expected hex char in string hex escape: 0x${b.toString(16)}`);
+  }
+
+  /** Encode a Unicode code point as UTF-8 bytes into strBuf. */
+  private writeCodePoint(cp: number): void {
+    const buf = this.strBuf;
+    if (cp < 0x80) {
+      buf[this.strLen++] = cp;
+    } else if (cp < 0x800) {
+      buf[this.strLen++] = 0xc0 | (cp >> 6);
+      buf[this.strLen++] = 0x80 | (cp & 0x3f);
+    } else if (cp < 0x10000) {
+      buf[this.strLen++] = 0xe0 | (cp >> 12);
+      buf[this.strLen++] = 0x80 | ((cp >> 6) & 0x3f);
+      buf[this.strLen++] = 0x80 | (cp & 0x3f);
+    } else {
+      buf[this.strLen++] = 0xf0 | (cp >> 18);
+      buf[this.strLen++] = 0x80 | ((cp >> 12) & 0x3f);
+      buf[this.strLen++] = 0x80 | ((cp >> 6) & 0x3f);
+      buf[this.strLen++] = 0x80 | (cp & 0x3f);
+    }
+  }
+
+  // ── Value completion ───────────────────────────────────────────────────────
+
+  private completeValue(value: unknown, path: string): void {
+    if (this.needsPath) {
+      this.emit(value as JsonValue, path);
+    } else {
+      (this.emit as (v: JsonValue) => void)(value as JsonValue);
+    }
+    if (this.stackTop < 0) {
+      // Root-level value complete — reset state so the instance can be reused.
+      this.st = State.VALUE;
+      this.currentPath = '';
+      return;
+    }
+    const frame = this.stack[this.stackTop]!;
+    if (frame.isArray) {
+      (frame.value as unknown[]).push(value);
+      this.st = State.ARR_COMMA;
+    } else {
+      (frame.value as Record<string, unknown>)[frame.key] = value;
+      this.st = State.OBJ_COMMA;
+    }
+  }
+
+  private closeContainer(): void {
+    const frame = this.stack[this.stackTop--]!;
+    const value = frame.value;
+    const path = frame.path;
+    this.releaseFrame(frame);
+    this.completeValue(value, path);
+  }
+
+  // Numbers are terminated by the first non-numeric byte; that byte must be
+  // re-dispatched after the number is emitted.
+  private completeNumber(terminatingByte: number | undefined): void {
+    const num = Number(SHARED_DECODER.decode(this.numBuf.subarray(0, this.numLen)));
+    this.numLen = 0;
+    this.completeValue(num, this.currentPath);
+    if (terminatingByte !== undefined) {
+      this.processByte(terminatingByte);
+    }
+  }
+
+  // ── Per-state byte handlers ────────────────────────────────────────────────
+
+  private processValue(byte: number): void {
+    if (byte === B_SPACE || byte === B_TAB || byte === B_NEWLINE || byte === B_RETURN) return;
+    if (byte === B_DOUBLE_QUOTE) {
+      this.strLen = 0;
+      this.parsingKey = false;
+      this.st = State.STRING;
+      return;
+    }
+    if (byte === B_OPENING_CURLY) {
+      this.stack[++this.stackTop] = this.acquireFrame(
+        false,
+        Object.create(null) as Record<string, unknown>,
+        this.currentPath,
+      );
+      this.st = State.OBJ_OPEN;
+      return;
+    }
+    if (byte === B_OPENING_SQ) {
+      this.stack[++this.stackTop] = this.acquireFrame(true, [], this.currentPath);
+      this.st = State.ARR_OPEN;
+      return;
+    }
+    if (byte === B_MINUS) {
+      this.numBuf[0] = B_MINUS;
+      this.numLen = 1;
+      this.st = State.NUM_NEG;
+      return;
+    }
+    if (byte === B_ZERO) {
+      this.numBuf[0] = B_ZERO;
+      this.numLen = 1;
+      this.st = State.NUM_ZERO;
+      return;
+    }
+    if (byte > B_ZERO && byte <= B_NINE) {
+      this.numBuf[0] = byte;
+      this.numLen = 1;
+      this.st = State.NUM_INT;
+      return;
+    }
+    if (byte === B_LOWER_T) {
+      this.primExpected = RUE_BYTES;
+      this.primLen = 3;
+      this.primIdx = 0;
+      this.primVal = true;
+      this.st = State.PRIM;
+      return;
+    }
+    if (byte === B_LOWER_F) {
+      this.primExpected = ALSE_BYTES;
+      this.primLen = 4;
+      this.primIdx = 0;
+      this.primVal = false;
+      this.st = State.PRIM;
+      return;
+    }
+    if (byte === B_LOWER_N) {
+      this.primExpected = ULL_BYTES;
+      this.primLen = 3;
+      this.primIdx = 0;
+      this.primVal = null;
+      this.st = State.PRIM;
+      return;
+    }
+    throw new Error(`Unexpected byte: 0x${byte.toString(16)}`);
+  }
+
+  private processString(byte: number): void {
+    if (byte === B_DOUBLE_QUOTE) {
+      const s = SHARED_DECODER.decode(this.strBuf.subarray(0, this.strLen));
+      this.strLen = 0;
+      if (this.parsingKey) {
+        this.stack[this.stackTop]!.key = s;
+        this.st = State.OBJ_COLON;
+      } else {
+        this.completeValue(s, this.currentPath);
+      }
+      return;
+    }
+    if (byte === B_BACK_SLASH) {
+      this.st = State.STR_ESC;
+      return;
+    }
+    if (byte & 0x80) {
+      this.strBuf[this.strLen++] = byte;
+      if (byte >= 0xf0) {
+        this.utf8Left = 3;
+      } else if (byte >= 0xe0) {
+        this.utf8Left = 2;
+      } else if (byte >= 0xc0) {
+        this.utf8Left = 1;
+      } else {
+        throw new Error(`Invalid byte in UTF8: 0x${byte.toString(16)}`);
+      }
+      this.st = State.STR_UTF8;
+      return;
+    }
+    if (byte < B_SPACE) throw new Error(`Unexpected control character: 0x${byte.toString(16)}`);
+    this.strBuf[this.strLen++] = byte;
+  }
+
+  private processStrEsc(byte: number): void {
+    switch (byte) {
+      case B_DOUBLE_QUOTE:
+      case B_BACK_SLASH:
+      case B_FORWARD_SLASH:
+        this.strBuf[this.strLen++] = byte;
+        this.st = State.STRING;
+        return;
+      case B_LOWER_B:
+        this.strBuf[this.strLen++] = 0x08;
+        this.st = State.STRING;
+        return;
+      case B_LOWER_F:
+        this.strBuf[this.strLen++] = 0x0c;
+        this.st = State.STRING;
+        return;
+      case B_LOWER_N:
+        this.strBuf[this.strLen++] = 0x0a;
+        this.st = State.STRING;
+        return;
+      case B_LOWER_R:
+        this.strBuf[this.strLen++] = 0x0d;
+        this.st = State.STRING;
+        return;
+      case B_LOWER_T:
+        this.strBuf[this.strLen++] = 0x09;
+        this.st = State.STRING;
+        return;
+      case B_LOWER_U:
+        this.hexLeft = 4;
+        this.hexNum = 0;
+        this.st = State.STR_HEX;
+        return;
+      default:
+        throw new Error('Unexpected escaped string');
+    }
+  }
+
+  private processStrHex(byte: number): void {
+    this.hexNum |= this.parseHexDigit(byte) << (--this.hexLeft * 4);
+    if (this.hexLeft === 0) {
+      this.writeCodePoint(this.hexNum);
+      this.hexNum = 0;
+      this.st = State.STRING;
+    }
+  }
+
+  private processStrUtf8(byte: number): void {
+    if ((byte & 0xc0) !== 0x80) throw new Error(`Invalid byte in UTF8: 0x${byte.toString(16)}`);
+    this.strBuf[this.strLen++] = byte;
+    if (--this.utf8Left === 0) this.st = State.STRING;
+  }
+
+  private processNumber(byte: number): void {
+    switch (this.st) {
+      case State.NUM_NEG:
+        if (byte === B_ZERO) {
+          this.numBuf[this.numLen++] = B_ZERO;
+          this.st = State.NUM_ZERO;
+          return;
+        }
+        if (byte > B_ZERO && byte <= B_NINE) {
+          this.numBuf[this.numLen++] = byte;
+          this.st = State.NUM_INT;
+          return;
+        }
+        throw new Error(`Invalid number: 0x${byte.toString(16)}`);
+
+      case State.NUM_ZERO:
+        if (byte === B_FULL_STOP) {
+          this.numBuf[this.numLen++] = B_FULL_STOP;
+          this.st = State.NUM_DOT;
+          return;
+        }
+        if (byte === B_LOWER_E || byte === B_UPPER_E) {
+          this.numBuf[this.numLen++] = byte;
+          this.st = State.NUM_ESIGN;
+          return;
+        }
+        this.completeNumber(byte);
+        return;
+
+      case State.NUM_INT:
+        if (byte >= B_ZERO && byte <= B_NINE) {
+          this.numBuf[this.numLen++] = byte;
+          return;
+        }
+        if (byte === B_FULL_STOP) {
+          this.numBuf[this.numLen++] = B_FULL_STOP;
+          this.st = State.NUM_DOT;
+          return;
+        }
+        if (byte === B_LOWER_E || byte === B_UPPER_E) {
+          this.numBuf[this.numLen++] = byte;
+          this.st = State.NUM_ESIGN;
+          return;
+        }
+        this.completeNumber(byte);
+        return;
+
+      case State.NUM_DOT:
+        if (byte >= B_ZERO && byte <= B_NINE) {
+          this.numBuf[this.numLen++] = byte;
+          this.st = State.NUM_FRAC;
+          return;
+        }
+        throw new Error(`Invalid number (expected digit after .): 0x${byte.toString(16)}`);
+
+      case State.NUM_FRAC:
+        if (byte >= B_ZERO && byte <= B_NINE) {
+          this.numBuf[this.numLen++] = byte;
+          return;
+        }
+        if (byte === B_LOWER_E || byte === B_UPPER_E) {
+          this.numBuf[this.numLen++] = byte;
+          this.st = State.NUM_ESIGN;
+          return;
+        }
+        this.completeNumber(byte);
+        return;
+
+      case State.NUM_ESIGN:
+        if (byte === B_PLUS || byte === B_MINUS) {
+          this.numBuf[this.numLen++] = byte;
+          this.st = State.NUM_EXP;
+          return;
+        }
+        if (byte >= B_ZERO && byte <= B_NINE) {
+          this.numBuf[this.numLen++] = byte;
+          this.st = State.NUM_EXP;
+          return;
+        }
+        throw new Error(`Invalid number (expected sign or digit after e): 0x${byte.toString(16)}`);
+
+      case State.NUM_EXP:
+        if (byte >= B_ZERO && byte <= B_NINE) {
+          this.numBuf[this.numLen++] = byte;
+          return;
+        }
+        this.completeNumber(byte);
+        return;
+    }
+  }
+
+  private processPrim(byte: number): void {
+    if (byte !== this.primExpected[this.primIdx]!) throw new Error(`Unexpected byte: 0x${byte.toString(16)}`);
+    if (++this.primIdx === this.primLen) this.completeValue(this.primVal, this.currentPath);
+  }
+
+  private processObjOpen(byte: number): void {
+    if (byte === B_SPACE || byte === B_TAB || byte === B_NEWLINE || byte === B_RETURN) return;
+    if (byte === B_CLOSING_CURLY) {
+      this.closeContainer();
+      return;
+    }
+    if (byte === B_DOUBLE_QUOTE) {
+      this.strLen = 0;
+      this.parsingKey = true;
+      this.st = State.STRING;
+      return;
+    }
+    throw new Error(`Expected key or }: 0x${byte.toString(16)}`);
+  }
+
+  // After a comma inside an object, only a new key (") is valid — not }.
+  private processObjKeyStart(byte: number): void {
+    if (byte === B_SPACE || byte === B_TAB || byte === B_NEWLINE || byte === B_RETURN) return;
+    if (byte === B_DOUBLE_QUOTE) {
+      this.strLen = 0;
+      this.parsingKey = true;
+      this.st = State.STRING;
+      return;
+    }
+    throw new Error(`Expected key: 0x${byte.toString(16)}`);
+  }
+
+  private processObjColon(byte: number): void {
+    if (byte === B_SPACE || byte === B_TAB || byte === B_NEWLINE || byte === B_RETURN) return;
+    if (byte === B_COLON) {
+      if (this.needsPath) {
+        const frame = this.stack[this.stackTop]!;
+        this.currentPath = frame.prefix + frame.key;
+      }
+      this.st = State.VALUE;
+      return;
+    }
+    throw new Error(`Expected colon: 0x${byte.toString(16)}`);
+  }
+
+  private processObjComma(byte: number): void {
+    if (byte === B_SPACE || byte === B_TAB || byte === B_NEWLINE || byte === B_RETURN) return;
+    if (byte === B_COMMA) {
+      this.st = State.OBJ_KEY_START;
+      return;
+    }
+    if (byte === B_CLOSING_CURLY) {
+      this.closeContainer();
+      return;
+    }
+    throw new Error(`Expected comma or }: 0x${byte.toString(16)}`);
+  }
+
+  private processArrOpen(byte: number): void {
+    if (byte === B_SPACE || byte === B_TAB || byte === B_NEWLINE || byte === B_RETURN) return;
+    if (byte === B_CLOSING_SQ) {
+      this.closeContainer();
+      return;
+    }
+    // First element: index is always 0.
+    if (this.needsPath) {
+      const frame = this.stack[this.stackTop]!;
+      this.currentPath = frame.prefix + '0';
+    }
+    this.st = State.VALUE;
+    this.processValue(byte);
+  }
+
+  private processArrComma(byte: number): void {
+    if (byte === B_SPACE || byte === B_TAB || byte === B_NEWLINE || byte === B_RETURN) return;
+    if (byte === B_COMMA) {
+      if (this.needsPath) {
+        const frame = this.stack[this.stackTop]!;
+        const idx = (frame.value as unknown[]).length;
+        this.currentPath = frame.prefix + (IDX_STR[idx] ?? String(idx));
+      }
+      this.st = State.VALUE;
+      return;
+    }
+    if (byte === B_CLOSING_SQ) {
+      this.closeContainer();
+      return;
+    }
+    throw new Error(`Unexpected byte in array body: 0x${byte.toString(16)}`);
+  }
+
+  // ── Central dispatch ───────────────────────────────────────────────────────
+  // One switch over an integer state variable. V8 compiles this as a jump
+  // table, removing all dynamic dispatch overhead.
+
+  private processByte(byte: number): void {
+    switch (this.st) {
+      case State.VALUE:
+        this.processValue(byte);
+        return;
+      case State.STRING:
+        this.processString(byte);
+        return;
+      case State.STR_ESC:
+        this.processStrEsc(byte);
+        return;
+      case State.STR_HEX:
+        this.processStrHex(byte);
+        return;
+      case State.STR_UTF8:
+        this.processStrUtf8(byte);
+        return;
+      case State.NUM_NEG:
+      case State.NUM_ZERO:
+      case State.NUM_INT:
+      case State.NUM_DOT:
+      case State.NUM_FRAC:
+      case State.NUM_ESIGN:
+      case State.NUM_EXP:
+        this.processNumber(byte);
+        return;
+      case State.PRIM:
+        this.processPrim(byte);
+        return;
+      case State.OBJ_OPEN:
+        this.processObjOpen(byte);
+        return;
+      case State.OBJ_KEY_START:
+        this.processObjKeyStart(byte);
+        return;
+      case State.OBJ_COLON:
+        this.processObjColon(byte);
+        return;
+      case State.OBJ_COMMA:
+        this.processObjComma(byte);
+        return;
+      case State.ARR_OPEN:
+        this.processArrOpen(byte);
+        return;
+      case State.ARR_COMMA:
+        this.processArrComma(byte);
+        return;
+    }
+  }
+
+  // ── Public API ─────────────────────────────────────────────────────────────
+
+  onChunk(chunk: Uint8Array): void {
+    for (let i = 0; i < chunk.length; i++) this.processByte(chunk[i]!);
+  }
+
+  onDone(): void {
+    // Root-level numbers are terminated by the first non-digit byte.
+    // At EOF there is none, so we complete the number explicitly here.
+    switch (this.st) {
+      case State.NUM_ZERO:
+      case State.NUM_INT:
+      case State.NUM_FRAC:
+      case State.NUM_EXP:
+        this.completeNumber(undefined);
+        break;
+    }
+    // Reset so the instance can be reused for the next document.
+    this.st = State.VALUE;
+    this.stackTop = -1;
+    this.strLen = 0;
+    this.numLen = 0;
+  }
+}
+
+// ─── Factory (preserves the existing call-site API) ───────────────────────────
+
+export function jsonOverTimeV11(emit: JsonListenerV6): JsonOverTimeV11 {
+  return new JsonOverTimeV11(emit);
+}
