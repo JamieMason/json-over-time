@@ -8,6 +8,7 @@ import { jsonOverTimeV05 } from './v05-unroll-on-bulk-scan.js';
 import { jsonOverTimeV06 } from './v06-skip-textdecoder-ascii.js';
 import { jsonOverTimeV07 } from './v07-cheaper-path.js';
 import { jsonOverTimeV08 } from './v08-minor-opts.js';
+import { jsonOverTimeV09 } from './v09-byte-class.js';
 
 export type AttemptStatus = 'baseline' | 'pending' | 'won' | 'lost' | 'parked';
 export interface Attempt {
@@ -28,6 +29,7 @@ export const ATTEMPTS: Attempt[] = [
   { id: 'v06', name: 'skip TextDecoder on ASCII', plan: '05-skip-textdecoder-ascii.md', factory: jsonOverTimeV06, status: 'lost' },
   { id: 'v07', name: 'cached path prefix', plan: '06-cheaper-path-construction.md', factory: jsonOverTimeV07, status: 'lost' },
   { id: 'v08', name: 'drop throwaway frame allocation', plan: '07-minor-optimizations.md', factory: jsonOverTimeV08, status: 'lost' },
+  { id: 'v09', name: 'byte-classification table', plan: '08-byte-classification-table.md', factory: jsonOverTimeV09, status: 'lost' },
 ];
 
 export const CHAMPION: Attempt = ATTEMPTS[0]!;
