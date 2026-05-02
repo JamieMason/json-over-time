@@ -7,6 +7,7 @@ import { jsonOverTimeV04 } from './v04-unroll-on-baseline.js';
 import { jsonOverTimeV05 } from './v05-unroll-on-bulk-scan.js';
 import { jsonOverTimeV06 } from './v06-skip-textdecoder-ascii.js';
 import { jsonOverTimeV07 } from './v07-cheaper-path.js';
+import { jsonOverTimeV08 } from './v08-minor-opts.js';
 
 export type AttemptStatus = 'baseline' | 'pending' | 'won' | 'lost' | 'parked';
 export interface Attempt {
@@ -26,6 +27,7 @@ export const ATTEMPTS: Attempt[] = [
   { id: 'v05', name: 'unroll structural path on bulk-scan', plan: '04-loop-unrolling.md', factory: jsonOverTimeV05, status: 'lost' },
   { id: 'v06', name: 'skip TextDecoder on ASCII', plan: '05-skip-textdecoder-ascii.md', factory: jsonOverTimeV06, status: 'lost' },
   { id: 'v07', name: 'cached path prefix', plan: '06-cheaper-path-construction.md', factory: jsonOverTimeV07, status: 'lost' },
+  { id: 'v08', name: 'drop throwaway frame allocation', plan: '07-minor-optimizations.md', factory: jsonOverTimeV08, status: 'lost' },
 ];
 
 export const CHAMPION: Attempt = ATTEMPTS[0]!;
