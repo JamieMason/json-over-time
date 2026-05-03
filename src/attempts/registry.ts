@@ -12,6 +12,7 @@ import { jsonOverTimeV09 } from './v09-byte-class.js';
 import { jsonOverTimeV10 } from './v10-arity-shape.js';
 import { jsonOverTimeV11 } from './v11-combine-v07-v10.js';
 import { jsonOverTimeV12 } from './v12-specialised-classes.js';
+import { jsonOverTimeV13 } from './v13-hand-rolled-number.js';
 
 export type AttemptStatus = 'baseline' | 'pending' | 'won' | 'lost' | 'parked';
 export interface Attempt {
@@ -36,6 +37,7 @@ export const ATTEMPTS: Attempt[] = [
   { id: 'v10', name: 'arity detection + path-skip', plan: '10-callback-arity-and-shape.md', factory: jsonOverTimeV10, status: 'won' },
   { id: 'v11', name: 'arity skip + cached path prefix', plan: '11-combine-v07-v10.md', factory: jsonOverTimeV11, status: 'lost' },
   { id: 'v12', name: 'specialised classes per arity', plan: '12-specialised-classes-per-arity.md', factory: jsonOverTimeV12, status: 'lost' },
+  { id: 'v13', name: 'hand-rolled byte→number parser', plan: '13-hand-rolled-number-parser.md', factory: jsonOverTimeV13, status: 'parked' },
 ];
 
 export const CHAMPION: Attempt = ATTEMPTS[10]!;

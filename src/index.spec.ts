@@ -2,6 +2,7 @@ import * as fc from 'fast-check';
 import { JsonValue } from 'type-fest';
 import { describe, expect, test } from 'vitest';
 import { ATTEMPTS } from './attempts/registry.js';
+import { jsonOverTimeV13 } from './attempts/v13-hand-rolled-number.js';
 
 type JsonEvent = [JsonValue, string];
 
@@ -239,5 +240,101 @@ describe.each(ATTEMPTS)('$id $name', (a) => {
         parser.onDone();
       }).toThrow();
     });
+  });
+});
+
+// Plan-13 specific: hand-rolled byte→number parser must produce the exact
+// same double as JSON.parse for every input — including overflow fallback,
+// fractional precision, very large/small exponents, and -0. Higher numRuns
+// here to exercise the boundary cases the property test cares about.
+describe('v13 — hand-rolled number decoder', () => {
+  function parseV13Number(jsonNumberStr: string): unknown {
+    const events: unknown[] = [];
+    const parser = jsonOverTimeV13((value) => events.push(value));
+    parser.onChunk(encoder.encode(jsonNumberStr));
+    parser.onDone();
+    return events[events.length - 1];
+  }
+
+  test('preserves -0', () => {
+    expect(Object.is(parseV13Number('-0'), -0)).toBe(true);
+  });
+
+  test('preserves -0.0', () => {
+    expect(Object.is(parseV13Number('-0.0'), -0)).toBe(true);
+  });
+
+  test('integer at MAX_SAFE_INTEGER + 2 falls back correctly', () => {
+    // 9007199254740993 is 2^53 + 1, not exactly representable; JSON.parse
+    // returns 9007199254740992. Our fallback must match.
+    expect(parseV13Number('9007199254740993')).toBe(9007199254740992);
+  });
+
+  test('17-digit integer matches JSON.parse', () => {
+    expect(parseV13Number('12345678901234567')).toBe(JSON.parse('12345678901234567'));
+  });
+
+  test('very large exponent (1e308) falls back', () => {
+    expect(parseV13Number('1e308')).toBe(1e308);
+  });
+
+  test('very small exponent (1e-308)', () => {
+    expect(parseV13Number('1e-308')).toBe(1e-308);
+  });
+
+  test('subnormal 5e-324', () => {
+    expect(parseV13Number('5e-324')).toBe(5e-324);
+  });
+
+  test('exact-power-of-10 boundary 1e22', () => {
+    expect(parseV13Number('1e22')).toBe(1e22);
+  });
+
+  test('one beyond exact range 1e23 falls back', () => {
+    expect(parseV13Number('1e23')).toBe(1e23);
+  });
+
+  test('15-digit fractional', () => {
+    expect(parseV13Number('1.234567890123456')).toBe(JSON.parse('1.234567890123456'));
+  });
+
+  test('16-digit fractional falls back', () => {
+    expect(parseV13Number('1.2345678901234567')).toBe(JSON.parse('1.2345678901234567'));
+  });
+
+  test('property: random doubles match JSON.parse exactly', () => {
+    // JSON.stringify(-0) === '0', so we compare against JSON.parse(s),
+    // not the original n — that's the round-trip JSON actually permits.
+    fc.assert(
+      fc.property(fc.double({ noNaN: true, noDefaultInfinity: true }), (n) => {
+        const s = JSON.stringify(n);
+        return Object.is(parseV13Number(s), JSON.parse(s));
+      }),
+      { numRuns: 1000 },
+    );
+  });
+
+  test('property: random integers match JSON.parse exactly', () => {
+    fc.assert(
+      fc.property(fc.integer(), (n) => {
+        const s = JSON.stringify(n);
+        return Object.is(parseV13Number(s), JSON.parse(s));
+      }),
+      { numRuns: 1000 },
+    );
+  });
+
+  test('property: arbitrary JSON round-trips through stringify', () => {
+    fc.assert(
+      fc.property(fc.json(), (json) => {
+        const events: unknown[] = [];
+        const parser = jsonOverTimeV13((value) => events.push(value));
+        parser.onChunk(encoder.encode(json));
+        parser.onDone();
+        const parsed = events[events.length - 1];
+        return JSON.stringify(parsed) === json;
+      }),
+      { numRuns: 1000 },
+    );
   });
 });
