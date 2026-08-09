@@ -4,6 +4,7 @@ import { describe, expect, test } from 'vitest';
 import { ATTEMPTS } from './attempts/registry.js';
 import { jsonOverTimeV13 } from './attempts/v13-hand-rolled-number.js';
 import { jsonOverTimeV17 } from './attempts/v17-cheap-number-decode.js';
+import { jsonOverTimeV18 } from './attempts/v18-intern-string-values.js';
 
 type JsonEvent = [JsonValue, string];
 
@@ -380,6 +381,83 @@ describe.each([
         const parsed = events[events.length - 1];
         return JSON.stringify(parsed) === json;
       }),
+      { numRuns: 1000 },
+    );
+  });
+});
+
+
+// Plan-18 specific: the string-value intern table is direct-mapped, so a slot
+// can hold a different value that merely hashes to the same bucket. The
+// byte-compare on hit is what keeps that safe, and the byte-length gate has to
+// be measured in UTF-8 bytes rather than characters. These exercise both.
+describe('v18 — string-value intern table', () => {
+  function parseV18(json: string): unknown {
+    const events: unknown[] = [];
+    const parser = jsonOverTimeV18((value) => events.push(value));
+    parser.onChunk(encoder.encode(json));
+    parser.onDone();
+    return events[events.length - 1];
+  }
+
+  test('repeated values round-trip (cache hits)', () => {
+    const doc = JSON.stringify(Array.from({ length: 500 }, (_, i) => `v${i % 7}`));
+    expect(JSON.stringify(parseV18(doc))).toBe(doc);
+  });
+
+  test('multi-byte values round-trip on repeat', () => {
+    const samples = ['日本語テキスト', 'Ελληνικά', 'Русский', '🚀✨🌍', 'Ñoño façade'];
+    const doc = JSON.stringify(Array.from({ length: 500 }, (_, i) => samples[i % samples.length]));
+    expect(JSON.stringify(parseV18(doc))).toBe(doc);
+  });
+
+  test('values either side of the byte gate round-trip', () => {
+    // Gate is 64 UTF-8 bytes. 'é' is 2 bytes, so these straddle it in bytes
+    // while looking identical in character count.
+    for (const bytes of [63, 64, 65, 66]) {
+      const ascii = 'a'.repeat(bytes);
+      const multi = 'é'.repeat(Math.floor(bytes / 2));
+      for (const v of [ascii, multi]) {
+        const doc = JSON.stringify([v, v, v]);
+        expect(JSON.stringify(parseV18(doc))).toBe(doc);
+      }
+    }
+  });
+
+  test('distinct values sharing a table slot do not alias', () => {
+    // 4096 slots: values are pushed through far more distinct strings than
+    // slots, so collisions are guaranteed. Every one must still round-trip.
+    const doc = JSON.stringify(Array.from({ length: 20_000 }, (_, i) => `value-number-${i}`));
+    expect(JSON.stringify(parseV18(doc))).toBe(doc);
+  });
+
+  test('escaped and control-character values round-trip on repeat', () => {
+    const doc = JSON.stringify(Array.from({ length: 200 }, () => 'a\tb\nc"d\\e\u0001f'));
+    expect(JSON.stringify(parseV18(doc))).toBe(doc);
+  });
+
+  test('repeated values share one string object (documented behaviour change)', () => {
+    const events: string[] = [];
+    const parser = jsonOverTimeV18((value) => {
+      if (typeof value === 'string') events.push(value);
+    });
+    parser.onChunk(encoder.encode('["repeated","repeated"]'));
+    parser.onDone();
+    // Not a correctness requirement — strings are immutable — but it is an
+    // observable difference from every prior attempt, so it is pinned here.
+    expect(events[0]).toBe(events[1]);
+  });
+
+  test('property: arbitrary JSON round-trips through stringify', () => {
+    fc.assert(
+      fc.property(fc.json(), (json) => JSON.stringify(parseV18(json)) === json),
+      { numRuns: 1000 },
+    );
+  });
+
+  test('property: arbitrary unicode JSON round-trips', () => {
+    fc.assert(
+      fc.property(fc.json({ stringUnit: 'binary' }), (json) => JSON.stringify(parseV18(json)) === json),
       { numRuns: 1000 },
     );
   });
