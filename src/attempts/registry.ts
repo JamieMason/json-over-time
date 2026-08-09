@@ -14,6 +14,7 @@ import { jsonOverTimeV11 } from './v11-combine-v07-v10.js';
 import { jsonOverTimeV12 } from './v12-specialised-classes.js';
 import { jsonOverTimeV13 } from './v13-hand-rolled-number.js';
 import { jsonOverTimeV14 } from './v14-inline-number-dispatch.js';
+import { jsonOverTimeV16 } from './v16-intern-key-decode-cache.js';
 
 export type AttemptStatus = 'baseline' | 'pending' | 'won' | 'lost' | 'parked';
 export interface Attempt {
@@ -40,6 +41,7 @@ export const ATTEMPTS: Attempt[] = [
   { id: 'v12', name: 'specialised classes per arity', plan: '12-specialised-classes-per-arity.md', factory: jsonOverTimeV12, status: 'lost' },
   { id: 'v13', name: 'hand-rolled byte→number parser', plan: '13-hand-rolled-number-parser.md', factory: jsonOverTimeV13, status: 'parked' },
   { id: 'v14', name: 'inline processNumber into dispatch', plan: '14-inline-processNumber-into-dispatch.md', factory: jsonOverTimeV14, status: 'lost' },
+  { id: 'v16', name: 'byte-keyed key-intern cache', plan: '16-intern-key-decode-cache.md', factory: jsonOverTimeV16, status: 'won' },
 ];
 
-export const CHAMPION: Attempt = ATTEMPTS[10]!;
+export const CHAMPION: Attempt = ATTEMPTS[15]!;
