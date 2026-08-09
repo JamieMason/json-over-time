@@ -1,2 +1,2 @@
-export type { JsonListenerV6 } from './attempts/v17-cheap-number-decode.js';
-export { JsonOverTimeV17 as JsonOverTime, jsonOverTimeV17 as jsonOverTime } from './attempts/v17-cheap-number-decode.js';
+export type { JsonListenerV6 } from './attempts/v19-value-intern-arena.js';
+export { JsonOverTimeV19 as JsonOverTime, jsonOverTimeV19 as jsonOverTime } from './attempts/v19-value-intern-arena.js';

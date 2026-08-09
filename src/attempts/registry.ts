@@ -17,6 +17,7 @@ import { jsonOverTimeV14 } from './v14-inline-number-dispatch.js';
 import { jsonOverTimeV16 } from './v16-intern-key-decode-cache.js';
 import { jsonOverTimeV17 } from './v17-cheap-number-decode.js';
 import { jsonOverTimeV18 } from './v18-intern-string-values.js';
+import { jsonOverTimeV19 } from './v19-value-intern-arena.js';
 
 export type AttemptStatus = 'baseline' | 'pending' | 'won' | 'lost' | 'parked';
 export interface Attempt {
@@ -46,6 +47,7 @@ export const ATTEMPTS: Attempt[] = [
   { id: 'v16', name: 'byte-keyed key-intern cache', plan: '16-intern-key-decode-cache.md', factory: jsonOverTimeV16, status: 'won' },
   { id: 'v17', name: 'cheap number decode', plan: '17-cheap-number-decode.md', factory: jsonOverTimeV17, status: 'won' },
   { id: 'v18', name: 'direct-mapped string-value intern', plan: '18-intern-string-values.md', factory: jsonOverTimeV18, status: 'parked' },
+  { id: 'v19', name: 'value intern + arena + adaptive', plan: '18-intern-string-values.md', factory: jsonOverTimeV19, status: 'won' },
 ];
 
-export const CHAMPION: Attempt = ATTEMPTS[16]!;
+export const CHAMPION: Attempt = ATTEMPTS[18]!;

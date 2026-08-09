@@ -5,6 +5,7 @@ import { ATTEMPTS } from './attempts/registry.js';
 import { jsonOverTimeV13 } from './attempts/v13-hand-rolled-number.js';
 import { jsonOverTimeV17 } from './attempts/v17-cheap-number-decode.js';
 import { jsonOverTimeV18 } from './attempts/v18-intern-string-values.js';
+import { jsonOverTimeV19 } from './attempts/v19-value-intern-arena.js';
 
 type JsonEvent = [JsonValue, string];
 
@@ -391,10 +392,13 @@ describe.each([
 // can hold a different value that merely hashes to the same bucket. The
 // byte-compare on hit is what keeps that safe, and the byte-length gate has to
 // be measured in UTF-8 bytes rather than characters. These exercise both.
-describe('v18 — string-value intern table', () => {
+describe.each([
+  ['v18', jsonOverTimeV18],
+  ['v19', jsonOverTimeV19],
+])('%s — string-value intern table', (_id, factory) => {
   function parseV18(json: string): unknown {
     const events: unknown[] = [];
-    const parser = jsonOverTimeV18((value) => events.push(value));
+    const parser = factory((value) => events.push(value));
     parser.onChunk(encoder.encode(json));
     parser.onDone();
     return events[events.length - 1];
@@ -438,7 +442,7 @@ describe('v18 — string-value intern table', () => {
 
   test('repeated values share one string object (documented behaviour change)', () => {
     const events: string[] = [];
-    const parser = jsonOverTimeV18((value) => {
+    const parser = factory((value) => {
       if (typeof value === 'string') events.push(value);
     });
     parser.onChunk(encoder.encode('["repeated","repeated"]'));
@@ -446,6 +450,20 @@ describe('v18 — string-value intern table', () => {
     // Not a correctness requirement — strings are immutable — but it is an
     // observable difference from every prior attempt, so it is pinned here.
     expect(events[0]).toBe(events[1]);
+  });
+
+  test('low-redundancy input still parses after the table switches off', () => {
+    // v19 samples the first 4,096 eligible values and disables the table below
+    // a 60% hit rate. This runs well past that window with all-distinct values,
+    // so the disable path is exercised and must not change any result.
+    const doc = JSON.stringify(Array.from({ length: 10_000 }, (_, i) => `distinct-value-${i}`));
+    expect(JSON.stringify(parseV18(doc))).toBe(doc);
+  });
+
+  test('values seen before and after the sampling window round-trip', () => {
+    const vals = Array.from({ length: 9_000 }, (_, i) => (i % 2 === 0 ? `u${i}` : 'repeated'));
+    const doc = JSON.stringify(vals);
+    expect(JSON.stringify(parseV18(doc))).toBe(doc);
   });
 
   test('property: arbitrary JSON round-trips through stringify', () => {
