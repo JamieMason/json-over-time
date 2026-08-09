@@ -3,6 +3,7 @@ import { JsonValue } from 'type-fest';
 import { describe, expect, test } from 'vitest';
 import { ATTEMPTS } from './attempts/registry.js';
 import { jsonOverTimeV13 } from './attempts/v13-hand-rolled-number.js';
+import { jsonOverTimeV17 } from './attempts/v17-cheap-number-decode.js';
 
 type JsonEvent = [JsonValue, string];
 
@@ -243,14 +244,19 @@ describe.each(ATTEMPTS)('$id $name', (a) => {
   });
 });
 
-// Plan-13 specific: hand-rolled byte→number parser must produce the exact
-// same double as JSON.parse for every input — including overflow fallback,
-// fractional precision, very large/small exponents, and -0. Higher numRuns
+// Plan-13 / plan-17 specific: attempts that bypass Number(TextDecoder.decode())
+// must produce the exact same double as JSON.parse for every input — including
+// overflow fallback, fractional precision, very large/small exponents, and -0.
+// v17 additionally builds the string itself (asciiToString), so it must match
+// on token shapes that exercise every arm of its length switch. Higher numRuns
 // here to exercise the boundary cases the property test cares about.
-describe('v13 — hand-rolled number decoder', () => {
+describe.each([
+  ['v13', jsonOverTimeV13],
+  ['v17', jsonOverTimeV17],
+])('%s — number decoder exactness', (_id, factory) => {
   function parseV13Number(jsonNumberStr: string): unknown {
     const events: unknown[] = [];
-    const parser = jsonOverTimeV13((value) => events.push(value));
+    const parser = factory((value) => events.push(value));
     parser.onChunk(encoder.encode(jsonNumberStr));
     parser.onDone();
     return events[events.length - 1];
@@ -302,6 +308,46 @@ describe('v13 — hand-rolled number decoder', () => {
     expect(parseV13Number('1.2345678901234567')).toBe(JSON.parse('1.2345678901234567'));
   });
 
+  test('overflow to Infinity (1e309)', () => {
+    expect(parseV13Number('1e309')).toBe(JSON.parse('1e309'));
+  });
+
+  test('underflow to 0 (1e-330)', () => {
+    expect(parseV13Number('1e-330')).toBe(JSON.parse('1e-330'));
+  });
+
+  test('0.1 is not re-derived by arithmetic', () => {
+    expect(parseV13Number('0.1')).toBe(0.1);
+  });
+
+  test('largest finite double', () => {
+    expect(parseV13Number('1.7976931348623157e308')).toBe(1.7976931348623157e308);
+  });
+
+  test('18-digit significand', () => {
+    expect(parseV13Number('123456789012345678')).toBe(JSON.parse('123456789012345678'));
+  });
+
+  test('long leading-zero run in the fraction', () => {
+    const s = '0.000000000000000000000001';
+    expect(parseV13Number(s)).toBe(JSON.parse(s));
+  });
+
+  test('token longer than the asciiToString switch (25+ chars)', () => {
+    const s = '-1.234567890123456789e-300';
+    expect(parseV13Number(s)).toBe(JSON.parse(s));
+  });
+
+  test('every token length from 1 to 26 matches JSON.parse', () => {
+    // Walks each arm of v17's fromCharCode length switch, plus the decode()
+    // default beyond it.
+    for (let len = 1; len <= 26; len++) {
+      const s = len === 1 ? '7' : len === 2 ? '42' : '1.' + '3'.repeat(len - 2);
+      expect(s).toHaveLength(len);
+      expect(Object.is(parseV13Number(s), JSON.parse(s))).toBe(true);
+    }
+  });
+
   test('property: random doubles match JSON.parse exactly', () => {
     // JSON.stringify(-0) === '0', so we compare against JSON.parse(s),
     // not the original n — that's the round-trip JSON actually permits.
@@ -328,7 +374,7 @@ describe('v13 — hand-rolled number decoder', () => {
     fc.assert(
       fc.property(fc.json(), (json) => {
         const events: unknown[] = [];
-        const parser = jsonOverTimeV13((value) => events.push(value));
+        const parser = factory((value) => events.push(value));
         parser.onChunk(encoder.encode(json));
         parser.onDone();
         const parsed = events[events.length - 1];

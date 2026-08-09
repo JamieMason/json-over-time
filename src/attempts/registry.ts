@@ -15,6 +15,7 @@ import { jsonOverTimeV12 } from './v12-specialised-classes.js';
 import { jsonOverTimeV13 } from './v13-hand-rolled-number.js';
 import { jsonOverTimeV14 } from './v14-inline-number-dispatch.js';
 import { jsonOverTimeV16 } from './v16-intern-key-decode-cache.js';
+import { jsonOverTimeV17 } from './v17-cheap-number-decode.js';
 
 export type AttemptStatus = 'baseline' | 'pending' | 'won' | 'lost' | 'parked';
 export interface Attempt {
@@ -42,6 +43,7 @@ export const ATTEMPTS: Attempt[] = [
   { id: 'v13', name: 'hand-rolled byte→number parser', plan: '13-hand-rolled-number-parser.md', factory: jsonOverTimeV13, status: 'parked' },
   { id: 'v14', name: 'inline processNumber into dispatch', plan: '14-inline-processNumber-into-dispatch.md', factory: jsonOverTimeV14, status: 'lost' },
   { id: 'v16', name: 'byte-keyed key-intern cache', plan: '16-intern-key-decode-cache.md', factory: jsonOverTimeV16, status: 'won' },
+  { id: 'v17', name: 'cheap number decode', plan: '17-cheap-number-decode.md', factory: jsonOverTimeV17, status: 'won' },
 ];
 
-export const CHAMPION: Attempt = ATTEMPTS[15]!;
+export const CHAMPION: Attempt = ATTEMPTS[16]!;

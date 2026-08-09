@@ -156,6 +156,30 @@ function decodeNumber(buf: Uint8Array, len: number): number {
   }
   return value;
 }
+// 7. asciiToString + Number — the v17 (plan 17) number path. JSON number
+//    tokens are ASCII by grammar and short, so the string can be built with
+//    String.fromCharCode instead of paying TextDecoder's fixed per-call cost.
+//    An explicit arg list per length keeps the call monomorphic; the switch is
+//    abbreviated here to the lengths the sample data uses.
+function asciiToStringMB(b: Uint8Array, len: number): string {
+  switch (len) {
+    case 1: return String.fromCharCode(b[0]!);
+    case 2: return String.fromCharCode(b[0]!, b[1]!);
+    case 3: return String.fromCharCode(b[0]!, b[1]!, b[2]!);
+    case 4: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!);
+    case 5: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!);
+    case 6: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!);
+    case 7: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!, b[6]!);
+    case 8: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!, b[6]!, b[7]!);
+    default: return SHARED_DECODER.decode(b.subarray(0, len));
+  }
+}
+let ai = 0;
+const r9 = bench('Number(asciiToString) (v17)', 5_000_000, () => {
+  const idx = ai++ & 7;
+  Number(asciiToStringMB(numBufs[idx]!, numBufs[idx]!.length));
+});
+
 const numByteBufs = numStrs.map((s) => new TextEncoder().encode(s));
 const numByteLens = numByteBufs.map((b) => b.length);
 let dni = 0;
@@ -164,7 +188,7 @@ const r8 = bench('decodeNumber (hand-rolled, v13)', 5_000_000, () => {
   decodeNumber(numByteBufs[idx]!, numByteLens[idx]!);
 });
 
-const all = [r1, r2, r3, r4, r5, r6, r7, r8];
+const all = [r1, r2, r3, r4, r5, r6, r7, r8, r9];
 const headerName = 'component';
 const nameWidth = Math.max(headerName.length, ...all.map((r) => r.name.length));
 console.log('component'.padEnd(nameWidth) + '  ns/op       ops/sec');
