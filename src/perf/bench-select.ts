@@ -1,5 +1,5 @@
 // Run each implementation in its own process to keep JIT feedback independent.
-// Usage: pnpm run bench:select [chunk bytes] [odd number of timed runs] [--properties | --pick | --utf8]
+// Usage: pnpm run bench:select [chunk bytes] [odd number of timed runs] [--properties | --pick | --utf8 | --split]
 import { deepStrictEqual } from 'node:assert';
 import { spawnSync } from 'node:child_process';
 import type { JsonObject } from 'type-fest';
@@ -12,9 +12,15 @@ import { getFixture } from './lib/fixtures.js';
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { properties: { type: 'boolean' }, pick: { type: 'boolean' }, utf8: { type: 'boolean' } },
+  options: {
+    properties: { type: 'boolean' },
+    pick: { type: 'boolean' },
+    utf8: { type: 'boolean' },
+    split: { type: 'boolean' },
+  },
 });
-if (Object.values(values).filter(Boolean).length > 1) throw new Error('Choose one of --pick, --properties or --utf8');
+if (Object.values(values).filter(Boolean).length > 1)
+  throw new Error('Choose one of --pick, --properties, --utf8 or --split');
 const [sizeArg, runsArg, fixture, selection, implementation] = positionals;
 const chunkSize = Number(sizeArg ?? 65536);
 const runs = Number(runsArg ?? 7);
@@ -43,6 +49,12 @@ if (!fixture) {
 }
 
 function cases(): Record<string, string[]> {
+  if (values.split)
+    return {
+      'split-short': ['rows'],
+      'split-long': ['rows', 'text', 'id'],
+      'split-escaped': ['text'],
+    };
   if (values.utf8) return { 'utf8-ascii': ['rows'], 'utf8-mixed': ['rows'], 'utf8-unicode': ['rows'] };
   if (values.pick)
     return { 'string-heavy': ['id+actor', 'id+actor+payload'], compact: ['id+actor', 'id+actor+payload'] };
@@ -63,7 +75,7 @@ function cases(): Record<string, string[]> {
 
 function implementations(field: string) {
   if (values.pick) return ['separate', 'manual', 'pick'];
-  if (values.properties || values.utf8) return ['current'];
+  if (values.properties || values.utf8 || values.split) return ['current'];
   return field === 'rows' ? ['native', 'v19', 'v20', 'current'] : ['v19', 'v20', 'current'];
 }
 
@@ -133,7 +145,12 @@ function median(samples: number[]): number {
 
 function input(name: string) {
   let json: string;
-  if (name.startsWith('utf8-')) {
+  if (name.startsWith('split-')) {
+    // The long fields each occupy 90,000 bytes inside the JSON quotes.
+    const short = name === 'split-short';
+    const text = name === 'split-escaped' ? ('a'.repeat(994) + '"\\\n').repeat(90) : 'a'.repeat(short ? 95 : 90_000);
+    json = JSON.stringify(Array.from({ length: short ? 65_536 : 90 }, (_, id) => ({ id, text })));
+  } else if (name.startsWith('utf8-')) {
     // Both strings occupy 36 UTF-8 bytes. Keep record boundaries identical.
     const ascii = 'abcdefghijklmnopqrstuvwxyz0123456789';
     const unicode = '🪴日本é'.repeat(3);
@@ -201,14 +218,17 @@ function measure() {
   const times = timings.map((t) => t.elapsed);
   const ms = median(times);
   const keys = selection?.includes('+') ? selection.split('+') : undefined;
-  if (keys || fixture?.startsWith('utf8-')) {
+  if (keys || fixture?.startsWith('utf8-') || fixture?.startsWith('split-')) {
     // Keep the reference document and comparison work out of timed and heap samples.
     const rows: JsonObject[] = JSON.parse(json);
+    const field = keys || selection === 'rows' ? undefined : selection;
     let i = 0;
     const parser = createParser((row, path) => {
       const source = rows[i]!;
-      deepStrictEqual(path, String(i++));
-      deepStrictEqual(row, keys ? Object.fromEntries(keys.map((key) => [key, source[key]])) : source);
+      deepStrictEqual(path, field ? i + '.' + field : String(i));
+      i++;
+      if (keys) deepStrictEqual(row, Object.fromEntries(keys.map((key) => [key, source[key]])));
+      else deepStrictEqual(row, field ? source[field] : source);
     });
     for (let offset = 0; offset < bytes.length; offset += chunkSize) {
       parser.onChunk(bytes.subarray(offset, offset + chunkSize));

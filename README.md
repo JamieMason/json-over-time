@@ -257,6 +257,11 @@ text changes between ASCII, mixed and multibyte inputs. Timings include
 selection and callback delivery. A separate pass checks every value and
 path against `JSON.parse`.
 
+Run `pnpm run bench:select 128 9 --split` to exercise values that span
+chunks. It measures short and long records, selecting plain or escaped
+text, and selecting an ID while skipping the text. Try 1,024 and 65,536
+bytes to see how the cost changes as fewer values cross chunk boundaries.
+
 The table reports median, minimum and maximum document time, throughput,
 median time to first result and the change in live JS heap after GC just
 before the last chunk (or with the complete native result live). Heap deltas

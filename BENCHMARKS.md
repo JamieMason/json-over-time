@@ -479,3 +479,78 @@ argument in bytes.
 ```sh
 pnpm run bench:select 4 9 --utf8
 ```
+
+## v30 values spanning chunks, 20 December 2026
+
+The selector concatenates the first 32 pieces of a key or value directly.
+Longer spans switch to an array and compact every 1,024 entries. The last
+piece participates in the final join. Selected strings now share the
+container scanner's quote search. Native parsing validates the whole
+string at its closing quote. For keys and skipped strings that continue
+into a new window, the parser searches for the first quote, backslash or
+control character and resumes incremental validation there.
+
+### Time to parse and deliver all matches
+
+Each pair is **v29 / v30** in median milliseconds on a busy arm64 machine
+with Node v24.22.3. We ran the same harness against `911b31d` and
+`bda66f7`, with three warmups and nine timed runs per process. The reverse
+pass swapped version order and went from large to small chunks. Both
+passes checked each value and path after timing.
+
+Short records have a 95-byte text field and an ID. Long records have
+90,000 bytes between the JSON quotes, including any escapes. The ID
+case reads the ID and skips the long text. There are 65,536 short or
+90 long records per document.
+
+| Selection     | Chunk  |       Forward |       Reverse |
+| ------------- | ------ | ------------: | ------------: |
+| Short records | 128 B  | 49.78 / 29.16 | 30.60 / 22.46 |
+| Short records | 1 KiB  | 11.43 / 10.97 |   9.34 / 9.10 |
+| Short records | 64 KiB |   6.63 / 8.06 |   6.66 / 7.86 |
+| Long records  | 128 B  | 21.48 / 12.76 |  10.24 / 8.75 |
+| Long records  | 1 KiB  |   3.78 / 4.18 |   3.77 / 3.47 |
+| Long records  | 64 KiB |   5.12 / 4.95 |   4.56 / 5.15 |
+| Plain text    | 128 B  |  31.11 / 9.43 |  17.58 / 9.29 |
+| Plain text    | 1 KiB  |  10.43 / 4.20 |   9.99 / 3.44 |
+| Plain text    | 64 KiB |  11.32 / 4.04 |  10.58 / 4.30 |
+| Escaped text  | 128 B  | 20.09 / 10.89 | 19.31 / 12.42 |
+| Escaped text  | 1 KiB  |  14.53 / 5.76 |  13.66 / 5.60 |
+| Escaped text  | 64 KiB |  14.79 / 6.66 |  13.40 / 6.36 |
+| ID            | 128 B  | 14.15 / 11.14 | 13.78 / 11.18 |
+| ID            | 1 KiB  |   7.74 / 5.40 |   8.06 / 5.20 |
+| ID            | 64 KiB |   9.70 / 7.55 |   9.27 / 7.30 |
+
+The clearest gains came from selecting long strings. Whole records gave
+mixed results. The first 128-byte pass was especially noisy. We repeated
+the short records with 21 timed runs. At 128 bytes the pairs were
+28.17 / 25.58 and 28.24 / 25.00 ms. At 64 KiB the earlier slowdown
+did not repeat, with 7.69 / 7.78 and 7.67 / 7.57 ms. Recheck these on
+an idle machine.
+
+### Allocation and retained memory
+
+For short records we summed V8's `allocated` counters from
+`--trace-gc-nvp` between forced collections around nine parses and
+divided by nine. These are approximate cumulative JS allocations per
+document, including chunk views and callback delivery. Peak memory and
+live heap are separate measurements.
+
+| Chunk  | v29 MiB | v30 MiB |
+| ------ | ------: | ------: |
+| 128 B  |   48.48 |   38.53 |
+| 1 KiB  |   30.28 |   29.05 |
+| 64 KiB |   29.59 |   29.56 |
+
+We also fed a single string of 1,048,544 ASCII characters one byte at a
+time. After GC just before its closing quote, both versions retained about
+1.06 MiB above the initial heap. A prototype that concatenated every piece
+retained about 32 MiB. This is why compaction remains important.
+
+To repeat the timing and output checks on the current version, run
+
+```sh
+pnpm run bench:select 128 9 --split
+pnpm run bench:select 1024 9 --split
+pnpm run bench:select 65536 9 --split
+```
