@@ -299,3 +299,65 @@ memory together until their record closes.
 pnpm run bench:select 65536 9 --pick
 pnpm run bench:select 1024 7 --pick
 ```
+
+## v27 split records and small picks, 20 December 2026
+
+These runs used the same harness and fixtures with the selectors from
+`c7d27f5` and `ecfe387`. Each case ran in a fresh process on a busy arm64
+machine with Node v24.22.3. All times below are medians in milliseconds.
+
+### Whole records
+
+The parser now locates quotes in selected containers with `indexOf` and
+checks the preceding backslashes to distinguish escaped quotes. The native
+parser validates the contents before delivery. An escape error inside a
+selected container can surface at its closing delimiter. Skipped strings
+still go through incremental validation.
+
+When an array element spans windows, the parser can combine its buffered
+prefix with the next group of complete elements. The previous separator
+is only a hint. A failed parse leaves all incremental state intact.
+The prefix must fit within the length of the current input, and the
+combined source is capped at 65,536 UTF-16 code units or the configured
+match limit, whichever is smaller. No additional source read is needed.
+
+The callback benchmark selected `[EACH]` with paths over 11,351 events
+(32,789,031 bytes) for eleven timed runs per case.
+
+| Chunk  | v26 ms | v27 ms | Time saved | v27 MB/s |
+| ------ | -----: | -----: | ---------: | -------: |
+| 1 KiB  |  91.03 |  65.43 |      28.1% |    501.1 |
+| 4 KiB  |  79.41 |  56.33 |      29.1% |    582.1 |
+| 16 KiB |  64.29 |  46.40 |      27.8% |    706.7 |
+| 64 KiB |  46.29 |  41.91 |       9.5% |    782.3 |
+
+With nine timed runs through `valueBatchesFromFetch` and coalescing off,
+the 1 KiB median fell from 98.77 to 71.65 ms and the 16 KiB median from
+65.57 to 48.84 ms. Batch counts were unchanged at 10,302 and 1,837.
+First delivery stayed near 0.1 ms in these in-memory streams. Peak
+process RSS, including the input buffer, was 104–106 MiB across the four
+processes. Small memory differences need a quieter machine to interpret.
+
+At 1 KiB, deeply nested rows improved from 5.30 to 4.47 ms. Numbers took
+8.11 and 8.43 ms, and Unicode strings took 4.42 and 4.31 ms. The timing
+ranges overlapped for both scalar cases. Neither uses the container scanner.
+
+### Small picks
+
+For up to three distinct fields, each name now has its own property access
+in the projection loop. Each access still checks for an own property.
+Larger picks and those containing `__proto__` keep the general path.
+The table covers 100,000 compact records with paths and fifteen timed runs.
+
+| Fields             | Chunk  | v26 ms | v27 ms |
+| ------------------ | ------ | -----: | -----: |
+| id, actor          | 1 KiB  |  15.89 |  13.94 |
+| id, actor, payload | 1 KiB  |  17.32 |  15.32 |
+| id, actor          | 64 KiB |  11.95 |  10.55 |
+| id, actor, payload | 64 KiB |  13.57 |  11.65 |
+
+```sh
+pnpm run bench:select 16384 11
+pnpm run bench:streams 1024 9
+pnpm run bench:select 65536 15 --pick
+```

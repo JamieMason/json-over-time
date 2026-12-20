@@ -181,8 +181,13 @@ Larger matches throw a `RangeError`. Use a deeper selector or increase
 the limit for larger records.
 
 The selector scans in 64 KiB windows, using `JSON.parse` on complete values
-and on validated batches of array elements. Memory use depends on the window,
-nesting depth, selector, largest match and anything your listener retains.
+and on validated batches of array elements. If an element spans windows, the
+parser can include its buffered prefix in the next batch. Inside a selected
+object or array, invalid string escapes may be reported when the container
+closes. Validation always precedes delivery of that value.
+
+Memory use depends on the window, nesting depth, selector, largest match
+and anything your listener retains.
 
 For the original event stream, use `jsonOverTime(listener)` or omit the
 selector from `fromFetch` or `fromStream`. This mode emits descendants before
