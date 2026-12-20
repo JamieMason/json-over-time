@@ -8,6 +8,7 @@ export {
   type ValueListener,
   type JsonListener,
   type JsonParser,
+  type PickFields,
   type Selector,
 } from './select.js';
 export {

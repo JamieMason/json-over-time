@@ -15,9 +15,9 @@ type Listener =
 /** Match every array element. Strings always denote literal object keys. */
 export const EACH = Symbol('each');
 type Segment = string | typeof EACH;
-export type Selector = readonly Segment[] | readonly [...Segment[], Fields];
+export type Selector = readonly Segment[] | readonly [...Segment[], PickFields];
 
-class Fields {
+export class PickFields {
   readonly maxLength: number;
   readonly #names: Set<string>;
 
@@ -45,8 +45,8 @@ class Fields {
 }
 
 /** Final selector segment. Emit one object containing the requested own properties. */
-export function pick(first: string, ...rest: string[]): Fields {
-  return new Fields([first, ...rest]);
+export function pick(first: string, ...rest: string[]): PickFields {
+  return new PickFields([first, ...rest]);
 }
 
 export const WINDOW_BYTES = 64 * 1024;
@@ -84,7 +84,7 @@ interface Frame {
   array: boolean;
   index: number;
   matches: boolean;
-  key: string | Fields | undefined; // Only set on objects along the requested path.
+  key: string | PickFields | undefined; // Only set on objects along the requested path.
   path: string;
 }
 
@@ -107,7 +107,7 @@ export function createParser(selector: Selector, listener: Listener, maxChars = 
   if (!Array.isArray(selector)) throw new TypeError('Expected an array of property names or EACH');
   for (let i = 0; i < selector.length; i++) {
     const segment = selector[i];
-    if (typeof segment !== 'string' && segment !== EACH && !(i === selector.length - 1 && segment instanceof Fields))
+    if (typeof segment !== 'string' && segment !== EACH && !(i === selector.length - 1 && segment instanceof PickFields))
       throw new TypeError('Expected a property name, EACH or a final pick()');
   }
   if (typeof listener.emit !== 'function') throw new TypeError('Expected a listener');
@@ -125,7 +125,7 @@ class SliceParser {
   private keyword = '';
   private open = 0;
   private readonly projection?: { key: string; pattern: RegExp };
-  private readonly fields?: Fields;
+  private readonly fields?: PickFields;
   private picked?: JsonObject;
   private field = '';
   private readonly batchDepth: number;
@@ -143,7 +143,7 @@ class SliceParser {
   private path = '';
 
   constructor(
-    private readonly selector: readonly (Segment | Fields)[],
+    private readonly selector: readonly (Segment | PickFields)[],
     private readonly listener: Listener,
     private readonly maxChars: number,
   ) {
@@ -151,7 +151,7 @@ class SliceParser {
     // Exclude keys with alternate JSON spellings. Unicode escapes are
     // checked separately in each batch.
     const key = selector.at(-1);
-    if (key instanceof Fields) this.fields = key;
+    if (key instanceof PickFields) this.fields = key;
     if (selector.at(-2) === EACH && typeof key === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(key)) {
       // Only dot is special in a regexp within the allowed alphabet.
       // Require the colon so a string value equal to the key doesn't count.
@@ -426,7 +426,7 @@ class SliceParser {
       frame.index = 0;
       frame.matches = frame.array && segment === EACH;
       frame.key = !frame.array && segment !== EACH ? segment : undefined;
-      if (frame.key instanceof Fields) this.picked = Object.create(null);
+      if (frame.key instanceof PickFields) this.picked = Object.create(null);
       frame.path = path;
       this.depth++;
       this.expect = frame.array ? Expect.FirstElement : Expect.FirstKey;
