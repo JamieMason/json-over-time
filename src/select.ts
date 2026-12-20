@@ -102,6 +102,8 @@ const enum Token {
   String,
   Escape,
   Hex,
+  SelectedString,
+  SelectedEscape,
   Keyword,
   // All numeric states must follow Keyword.
   Minus,
@@ -221,12 +223,12 @@ class SliceParser {
     this.retryDelay = this.skipWindows = 0;
   }
 
-  // Only locate the end of a selected container. JSON.parse validates its
-  // contents, including every escape, before we deliver it.
-  private scanContainer(text: string, i: number): number {
+  // Only locate the end of a selected string or container. JSON.parse
+  // validates the entire slice, including every escape, before delivery.
+  private scanSelected(text: string, i: number): number {
     let open = this.open;
     let quoted = this.token !== Token.None;
-    if (this.token === Token.Escape) i++; // Escaped by the previous window.
+    if (this.token === Token.SelectedEscape) i++; // Escaped by the previous window.
     while (i < text.length) {
       if (quoted) {
         const quote = text.indexOf('"', i);
@@ -238,11 +240,12 @@ class SliceParser {
         const escaped = (end - pos) % 2 !== 0;
         if (quote < 0) {
           this.open = open;
-          this.token = escaped ? Token.Escape : Token.String;
+          this.token = escaped ? Token.SelectedEscape : Token.SelectedString;
           return end;
         }
         quoted = escaped;
         i = quote + 1;
+        if (!open && !quoted) break; // A standalone string.
       } else {
         const code = text.charCodeAt(i++);
         if (code === QUOTE) quoted = true;
@@ -251,8 +254,8 @@ class SliceParser {
       }
     }
     this.open = open;
-    this.token = quoted ? Token.String : Token.None;
-    if (open === 0) this.complete(text, i);
+    this.token = quoted ? Token.SelectedString : Token.None;
+    if (!open && !quoted) this.complete(text, i);
     return i;
   }
 
@@ -284,8 +287,8 @@ class SliceParser {
       }
     }
     while (i < text.length) {
-      if (this.open) {
-        i = this.scanContainer(text, i);
+      if (this.open || this.token === Token.SelectedString || this.token === Token.SelectedEscape) {
+        i = this.scanSelected(text, i);
         continue;
       }
       if (this.token === Token.String) {
@@ -515,6 +518,10 @@ class SliceParser {
     if (matches && this.depth === this.selector.length) {
       this.start = i;
       this.path = path;
+      if (c === '"') {
+        this.token = Token.SelectedString;
+        return;
+      }
       if (c === '{' || c === '[') {
         this.open = 1;
         return;

@@ -382,6 +382,41 @@ describe('split array elements', () => {
     }
   });
 
+  test('delivers a selected string at its closing quote across every byte boundary', () => {
+    const value = '🍓' + '\\'.repeat(4) + '"}][\n' + '\\'.repeat(3);
+    const raw = JSON.stringify(value).replace('\\n', '\\u000a');
+    const bytes = encoder.encode('[' + raw);
+    for (let i = 1; i < bytes.length; i++) {
+      const events: Event[] = [];
+      const parser = current([EACH], (v, path) => events.push([v, path]), raw.length);
+      parser.onChunk(bytes.subarray(0, i));
+      expect(events).toHaveLength(0);
+      parser.onChunk(bytes.subarray(i));
+      expect(events).toStrictEqual([[value, '0']]);
+      parser.onChunk(encoder.encode(',"",[],2]'));
+      parser.onDone();
+      expect(events.slice(1)).toStrictEqual([
+        ['', '1'],
+        [[], '2'],
+        [2, '3'],
+      ]);
+    }
+  });
+
+  test('rejects malformed and unfinished selected strings before delivery', () => {
+    for (const raw of ['"\\u0X00"', '"bad\nline"', '"\\q"', '"\u0000"', '"\\', '"\\"', '"\\u12']) {
+      for (const maxWindowBytes of [1, 2, 64]) {
+        const values: JsonValue[] = [];
+        const parser = selectValues([], (v) => values.push(v), { maxWindowBytes });
+        expect(() => {
+          parser.onChunk(encoder.encode(raw));
+          parser.onDone();
+        }).toThrow(SyntaxError);
+        expect(values).toHaveLength(0);
+      }
+    }
+  });
+
   test('never emits containers with malformed strings, even in one-byte chunks', () => {
     for (const value of ['\\u0X00', 'bad\nline', '\\q', '\u0000']) {
       const values: JsonValue[] = [];

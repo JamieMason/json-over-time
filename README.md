@@ -211,9 +211,9 @@ the limit for larger records.
 
 The selector scans in windows, using `JSON.parse` on complete values
 and on validated batches of array elements. If an element spans windows, the
-parser can include its buffered prefix in the next batch. Inside a selected
-object or array, invalid string escapes may be reported when the container
-closes. Validation always precedes delivery of that value.
+parser can include its buffered prefix in the next batch. Invalid escapes
+or control characters in a selected string, object or array may be reported
+when the value closes. Validation always precedes delivery of that value.
 
 Memory use depends on the window, nesting depth, selector, largest match
 and anything your listener retains.
