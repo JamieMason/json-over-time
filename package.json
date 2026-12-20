@@ -14,6 +14,7 @@
     "bench": "yarn build && node dist/perf/bench.js",
     "bench:isolated": "yarn build && scripts/bench-isolated.sh",
     "bench:select": "tsc --project . && node --expose-gc dist/perf/bench-select.js",
+    "bench:streams": "tsc --project . && node dist/perf/bench-streams.js",
     "build": "rm -rf ./dist && tsc --project .",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
