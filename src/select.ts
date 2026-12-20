@@ -86,6 +86,8 @@ const OPEN_BRACE = 0x7b;
 const CLOSE_BRACE = 0x7d;
 const OPEN_BRACKET = 0x5b;
 const CLOSE_BRACKET = 0x5d;
+// oxlint-disable-next-line no-control-regex -- JSON forbids unescaped U+0000 through U+001F.
+const STRING_SPECIAL = /["\\\x00-\x1f]/;
 
 const enum Expect {
   Value,
@@ -261,6 +263,12 @@ class SliceParser {
 
   private scan(text: string): void {
     let i = 0;
+    // A key or skipped string that spans windows can have a long plain
+    // prefix. Resume validation at the first quote, escape or control.
+    if (this.token === Token.String && text.length >= 64) {
+      i = text.search(STRING_SPECIAL);
+      if (i < 0) i = text.length;
+    }
     // One speculative parse per window keeps work linear on irregular input.
     let canBatch = this.batchDepth > 0 && text.length >= 512;
     if (canBatch && this.skipWindows > 0) {

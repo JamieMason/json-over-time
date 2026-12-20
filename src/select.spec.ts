@@ -417,6 +417,25 @@ describe('split array elements', () => {
     }
   });
 
+  test('validates control characters and escapes when resuming keys and skipped strings', () => {
+    const pad = 'x'.repeat(128);
+    for (const start of ['{"', '{"skip":"']) {
+      for (const invalid of [...Array.from({ length: 32 }, (_, i) => String.fromCharCode(i)), '\\q', '\\u0X00']) {
+        const parser = selectValues(['wanted'], () => {});
+        parser.onChunk(encoder.encode(start));
+        expect(() => parser.onChunk(encoder.encode(pad + invalid + pad))).toThrow(SyntaxError);
+      }
+    }
+    const key = pad + pad + '"';
+    const events: Event[] = [];
+    const parser = current([key], (value, path) => events.push([value, path]));
+    for (const chunk of ['{"skip":"', pad, pad + '\\"","', pad, pad + '\\u0022":42}' + ' '.repeat(64)]) {
+      parser.onChunk(encoder.encode(chunk));
+    }
+    parser.onDone();
+    expect(events).toStrictEqual([[42, key]]);
+  });
+
   test('never emits containers with malformed strings, even in one-byte chunks', () => {
     for (const value of ['\\u0X00', 'bad\nline', '\\q', '\u0000']) {
       const values: JsonValue[] = [];
