@@ -361,3 +361,70 @@ pnpm run bench:select 16384 11
 pnpm run bench:streams 1024 9
 pnpm run bench:select 65536 15 --pick
 ```
+
+## v28 adaptive stream windows, 20 December 2026
+
+We tested on Node v24.22.3 arm64 while another project ran mutation tests.
+Treat the timings as exploratory. Each delivery mode ran in a fresh
+process with an in-memory response, an initial pass for peak process RSS,
+two more warmups and nine timed runs. RSS includes Node and the input.
+First delivery and total time are medians. No coalescing was used.
+
+### Choosing a ceiling
+
+With 1 MiB input chunks, the stream can use the full range of window
+sizes. Each row below selects whole records from the 32,789,031-byte
+event fixture with `valueBatchesFromFetch`. The pairs show **fixed /
+adaptive** at the same byte ceiling.
+
+| Ceiling |      Total ms |      First ms |  Peak RSS MiB |
+| ------- | ------------: | ------------: | ------------: |
+| 64 KiB  | 43.73 / 43.39 | 0.178 / 0.111 | 114.8 / 113.2 |
+| 128 KiB | 49.54 / 49.38 | 0.282 / 0.113 | 117.3 / 118.2 |
+| 256 KiB | 61.62 / 62.10 | 0.558 / 0.130 | 119.0 / 120.1 |
+| 512 KiB | 58.27 / 57.28 | 0.878 / 0.152 | 133.3 / 132.7 |
+| 1 MiB   | 50.61 / 51.62 | 1.973 / 0.163 | 169.0 / 166.7 |
+
+Some earlier trials favored 1 MiB for total time. They also used over
+40 MiB more process memory than 64 KiB. We kept the 64 KiB ceiling and
+made it configurable. Larger input windows alone gave no consistent
+throughput gain.
+
+### First results and dense input
+
+The stream adapters start with a 1 KiB window, or less if the ceiling
+or input chunk is smaller. They estimate the next window's match count
+from the last substantial window. When the estimate exceeds 4,096,
+they halve the size until it fits the target or reaches 4 KiB, always
+respecting the configured ceiling. This is a heuristic. A sudden change
+in density can still produce a larger batch. Synchronous callbacks have
+no stream queue and use fixed windows.
+
+We repeated the comparison with 64 KiB chunks and a 64 KiB ceiling,
+reversing delivery order on the second pass. Each pair below is **fixed /
+adaptive**. Events include paths. Value batches omit paths.
+
+| Input and delivery             | First ms, forward | First ms, reverse | Total ms, forward | Total ms, reverse |
+| ------------------------------ | ----------------: | ----------------: | ----------------: | ----------------: |
+| Whole records, value batches   |     0.216 / 0.136 |     0.226 / 0.149 |     53.12 / 51.30 |     54.01 / 54.37 |
+| Actor, value batches           |     0.287 / 0.126 |     0.267 / 0.135 |     65.82 / 65.13 |     64.82 / 64.31 |
+| Floating-point numbers, events |     0.275 / 0.142 |     0.275 / 0.134 |     22.25 / 22.94 |     20.82 / 21.25 |
+| Unicode strings, events        |     0.190 / 0.128 |     0.197 / 0.131 |       6.88 / 7.46 |       6.81 / 7.75 |
+| Single digits, events          |     1.210 / 0.149 |     1.250 / 0.141 |     24.45 / 22.99 |     25.15 / 23.81 |
+
+For 300,000 single digits delivered individually, peak RSS fell from
+110.0 to 84.3 MiB and from 108.0 to 84.3 MiB in reverse order. With
+value batches, the same input went from 10 deliveries to 75. Applications
+with expensive work per batch may prefer fixed windows. The first record
+must still finish before delivery. For 90,000-character fields, first
+batch latency in the forward run rose from 0.173 to 0.204 ms.
+
+Total times varied. Unicode events took longer in both passes above,
+but a separate 25-run check in both orders gave mixed results. Recheck
+throughput on an idle machine before drawing conclusions.
+
+```sh
+pnpm run bench:streams 65536 9 --windows 65536
+pnpm run bench:streams 65536 9 --windows 65536 --reverse
+pnpm run bench:streams 1048576 9 --windows 262144
+```

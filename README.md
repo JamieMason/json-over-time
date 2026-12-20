@@ -14,8 +14,8 @@ for await (const [actor, path] of events) {
 
 Pass a `ReadableStream<Uint8Array>` directly to `fromStream(source, selector)`
 if you already have the bytes. Both adapters read on demand. Cancelling the
-output stream cancels the source. They can queue the events from one 64 KiB
-window and hold the current input chunk while the consumer catches up.
+output stream cancels the source. The adapters can queue the events from
+one input window and hold the current chunk while the consumer catches up.
 
 ## Values without paths
 
@@ -68,12 +68,39 @@ for await (const batch of batches) {
 }
 ```
 
-By default the parser delivers completed matches after each input chunk or 64 KiB
+By default the parser delivers completed matches after each input chunk or
 window, whichever ends first. It never waits for another chunk to fill a
 batch. An incomplete value carries over until it finishes. Batch sizes
 depend on the input, so avoid relying on a fixed number of events. If a
 window fails to parse, the stream rejects the read and discards that
 window's pending batch. Earlier batches may already have been consumed.
+
+## Tuning input windows
+
+Stream adapters start with up to 1 KiB of input so a large first chunk
+can produce a result quickly. They then use up to 64 KiB at a time.
+When many values fit into a window, the adapter reduces the next window
+to limit queued results. It estimates the size from recent matches and
+aims for at most 4,096 per window. The actual count can be higher when
+the data changes.
+
+Set `maxWindowBytes` to limit how many new input bytes the parser processes
+together. It accepts integers from 1 through 1,048,576. Smaller windows can
+reduce temporary allocations. Larger windows can help with large records
+but often increase peak memory. The source chunk, the current match and
+values your application retains can each exceed this limit.
+
+```ts
+const stream = await valueBatchesFromFetch(fetch('/events.json'), [EACH], {
+  maxWindowBytes: 32 * 1024,
+  maxChars: 2_000_000,
+});
+```
+
+Pass `{ adaptiveWindows: false }` to restore the previous fixed 64 KiB
+windows, or combine it with `maxWindowBytes` to set another fixed size.
+The synchronous callback APIs always use fixed windows. A smaller window
+can deliver earlier batches before a syntax error later in the same chunk.
 
 ## Combining small input chunks
 
@@ -91,10 +118,11 @@ const batches = await valueBatchesFromFetch(fetch('/events.json'), [EACH], {
 ```
 
 The first delivery follows the usual rules. After that, the adapter can
-combine up to 128 ready chunks into a reusable 64 KiB buffer. If the next
+combine up to 128 ready chunks within the current window. It allocates a
+reusable buffer of `maxWindowBytes` bytes on demand. If the next
 read is still pending after one microtask, it parses what it has and saves
-that read for later. A chunk larger than 32 KiB at the start of a window
-goes straight to the parser.
+that read for later. A chunk larger than half the current window at the
+start of a read goes straight to the parser.
 
 Coalescing is off by default. It can change batch boundaries, increase
 temporary memory use and leave one source read outstanding while the
@@ -127,7 +155,7 @@ value wins, as it does inside a whole object parsed by `JSON.parse`.
 The size limit applies to each requested property's JSON value, including
 each occurrence of a duplicate. The parser can skip a much larger sibling.
 It holds the picked fields for the current object until delivery. Native
-batches can temporarily materialize other fields within a 64 KiB window.
+batches can temporarily materialize other fields within a window.
 
 ## Choosing a selector
 
@@ -174,13 +202,14 @@ reused after a successful `onDone()`. Discard it after an error. A later
 syntax error can occur after earlier matches have been delivered.
 
 The optional third argument to `selectJson`, `selectValues` or any stream
-adapter with a selector sets the match size limit. Stream adapters also
-accept an options object with `maxChars` and `coalesce`. Each match can
+adapter with a selector accepts a numeric match size limit or an object
+with `maxChars` and `maxWindowBytes`. Stream adapters also accept
+`adaptiveWindows` and `coalesce`. Each match can
 contain up to 1,048,576 UTF-16 code units of JSON source by default.
 Larger matches throw a `RangeError`. Use a deeper selector or increase
 the limit for larger records.
 
-The selector scans in 64 KiB windows, using `JSON.parse` on complete values
+The selector scans in windows, using `JSON.parse` on complete values
 and on validated batches of array elements. If an element spans windows, the
 parser can include its buffered prefix in the next batch. Inside a selected
 object or array, invalid string escapes may be reported when the container
@@ -202,6 +231,9 @@ including iteration, first-result latency and process peak RSS. To vary
 chunk size and timed runs, use `pnpm run bench:streams 16384 15`.
 Compare coalescing on and off with `pnpm run bench:streams 1024 7 --coalesce`.
 Add `--burst 8` to deliver eight chunks per event loop turn.
+Use `pnpm run bench:streams 65536 9 --windows 65536` to compare fixed
+and adaptive delivery with the same byte ceiling. Add `--reverse` to
+repeat in the opposite order.
 
 Run `pnpm run bench:select` for the selection benchmarks. To change chunk
 size and the number of timed runs, use e.g. `pnpm run bench:select 16384 15`.
