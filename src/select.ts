@@ -64,6 +64,21 @@ export function pick(first: string, ...rest: string[]): PickFields {
 }
 
 export const WINDOW_BYTES = 64 * 1024;
+
+export interface SelectorOptions {
+  /** Limit each selected JSON value to this many UTF-16 code units. */
+  maxChars?: number;
+  /** Upper bound on input bytes decoded together, default 64 KiB. */
+  maxWindowBytes?: number;
+}
+
+/** @internal Also bounds the optional read-ahead buffer used by stream adapters. */
+export function windowLimit(bytes = WINDOW_BYTES): number {
+  if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > 1024 * 1024)
+    throw new RangeError('Expected maxWindowBytes between 1 and 1048576');
+  return bytes;
+}
+
 const QUOTE = 0x22;
 const BACKSLASH = 0x5c;
 const OPEN_BRACE = 0x7b;
@@ -111,17 +126,21 @@ interface Frame {
  * Reuse after onDone() succeeds. Discard the parser on any error.
  * maxChars bounds one match's JSON source in UTF-16 code units.
  */
-export function selectJson(selector: Selector, emit: JsonListener, maxChars?: number): JsonParser {
-  return createParser(selector, { paths: true, emit }, maxChars);
+export function selectJson(selector: Selector, emit: JsonListener, options?: number | SelectorOptions): JsonParser {
+  return createParser(selector, { paths: true, emit }, options);
 }
 
 /** Emit exactly one argument per match, skipping path construction. */
-export function selectValues(selector: Selector, emit: ValueListener, maxChars?: number): JsonParser {
-  return createParser(selector, { paths: false, emit }, maxChars);
+export function selectValues(selector: Selector, emit: ValueListener, options?: number | SelectorOptions): JsonParser {
+  return createParser(selector, { paths: false, emit }, options);
 }
 
 /** @internal The stream adapter can take ownership of a validated native batch. */
-export function createParser(selector: Selector, listener: Listener, maxChars = 1024 * 1024): JsonParser {
+export function createParser(
+  selector: Selector,
+  listener: Listener,
+  options: number | SelectorOptions = {},
+): JsonParser {
   if (!Array.isArray(selector)) throw new TypeError('Expected an array of property names or EACH');
   for (let i = 0; i < selector.length; i++) {
     const segment = selector[i];
@@ -130,8 +149,9 @@ export function createParser(selector: Selector, listener: Listener, maxChars = 
     throw new TypeError('Expected a property name, EACH or a final pick()');
   }
   if (typeof listener.emit !== 'function') throw new TypeError('Expected a listener');
+  const { maxChars = 1024 * 1024, maxWindowBytes } = typeof options === 'number' ? { maxChars: options } : options;
   if (!Number.isSafeInteger(maxChars) || maxChars < 1) throw new RangeError('Invalid maxChars');
-  return new SliceParser([...selector], listener, maxChars);
+  return new SliceParser([...selector], listener, maxChars, windowLimit(maxWindowBytes));
 }
 
 class SliceParser {
@@ -166,6 +186,7 @@ class SliceParser {
     private readonly selector: readonly (Segment | PickFields)[],
     private readonly listener: Listener,
     private readonly maxChars: number,
+    private readonly windowBytes: number,
   ) {
     // Batch whole array elements, picked objects or one literal property per element.
     // Exclude keys with alternate JSON spellings. Unicode escapes are
@@ -182,8 +203,8 @@ class SliceParser {
   }
 
   onChunk(bytes: Uint8Array): void {
-    for (let i = 0; i < bytes.length; i += WINDOW_BYTES) {
-      const part = bytes.length <= WINDOW_BYTES ? bytes : bytes.subarray(i, i + WINDOW_BYTES);
+    for (let i = 0; i < bytes.length; i += this.windowBytes) {
+      const part = bytes.length <= this.windowBytes ? bytes : bytes.subarray(i, i + this.windowBytes);
       this.scan(this.decoder.decode(part, { stream: true }));
     }
   }
@@ -245,7 +266,7 @@ class SliceParser {
     if (canBatch && this.open && this.depth === this.batchDepth && this.separator && this.buffered <= text.length) {
       const frame = this.frames[this.depth - 1]!;
       const end = text.lastIndexOf(this.separator);
-      if (frame.index > 1 && end > 0 && this.buffered + end <= Math.min(this.maxChars, WINDOW_BYTES)) {
+      if (frame.index > 1 && end > 0 && this.buffered + end <= Math.min(this.maxChars, this.windowBytes)) {
         canBatch = false;
         const values = parseBatch(this.prefix + this.fragments.join('') + text.slice(0, end));
         if (values) {

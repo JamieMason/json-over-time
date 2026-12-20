@@ -10,6 +10,7 @@ export {
   type JsonParser,
   type PickFields,
   type Selector,
+  type SelectorOptions,
 } from './select.js';
 export {
   batchesFromFetch,

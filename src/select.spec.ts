@@ -15,7 +15,7 @@ const baseline: typeof current = (selector, emit, limit) =>
       throw new TypeError('v20 does not support pick()');
     }),
     emit,
-    limit,
+    typeof limit === 'number' ? limit : limit?.maxChars,
   );
 
 describe.each([
