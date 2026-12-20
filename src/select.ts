@@ -1,4 +1,5 @@
 import type { JsonObject, JsonValue } from 'type-fest';
+import { Utf8Decoder } from './utf8.js';
 
 export interface JsonParser {
   onChunk(bytes: Uint8Array): void;
@@ -155,7 +156,7 @@ export function createParser(
 }
 
 class SliceParser {
-  private readonly decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  private readonly decoder = new Utf8Decoder();
   private readonly frames: Frame[] = [];
   private depth = 0;
   private expect = Expect.Value;
@@ -205,12 +206,13 @@ class SliceParser {
   onChunk(bytes: Uint8Array): void {
     for (let i = 0; i < bytes.length; i += this.windowBytes) {
       const part = bytes.length <= this.windowBytes ? bytes : bytes.subarray(i, i + this.windowBytes);
-      this.scan(this.decoder.decode(part, { stream: true }));
+      const text = this.decoder.decode(part);
+      if (text) this.scan(text);
     }
   }
 
   onDone(): void {
-    this.scan(this.decoder.decode());
+    this.decoder.finish();
     if (this.token >= Token.Minus) this.endNumber('', 0);
     if (this.open || this.token !== Token.None || this.expect !== Expect.End) throw new SyntaxError('Incomplete JSON');
     this.expect = Expect.Value;
