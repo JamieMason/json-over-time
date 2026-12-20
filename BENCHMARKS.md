@@ -188,3 +188,59 @@ peak memory and leave one source read outstanding while the consumer pauses.
 pnpm run bench:streams 1024 7 --coalesce
 pnpm run bench:streams 1024 5 --coalesce --burst 8
 ```
+
+## v25 property selection, 20 December 2026
+
+CPU profiles of `[EACH, 'actor']` and `[EACH, 'payload']` showed substantial
+time spent verifying that `JSON.parse` preserved all matching keys. The
+previous check counted quoted names even in string values. A nested key
+or an extra occurrence could disable batching for the rest of the document.
+
+The selector now checks for a quoted literal key followed by optional
+whitespace and a colon. Native parsing still validates the input first.
+Unicode escapes in a candidate batch still trigger incremental parsing.
+If the count differs from the number of rows with that own property, the
+parser scans the window before emitting any matches from that batch. It
+retries after 1, 5, 21, 85 and then 128 eligible windows, resetting the
+delay after a successful batch or completed document. This limits repeated
+work when names like `id` appear throughout nested data. The incremental
+scanner also consumes runs of spaces in one step.
+
+### Callback results
+
+We ran the same property benchmark against the selectors from `ebae29d`
+and `117190d` on Node v24.22.3 arm64. Each case used its own process,
+64 KiB chunks and nine timed runs. The table shows median elapsed time.
+These are exploratory results on a busy machine.
+
+| Input          | Selection     | Matches | v24 ms | v25 ms |
+| -------------- | ------------- | ------: | -----: | -----: |
+| string-heavy   | whole records |  11,351 |  44.77 |  49.83 |
+| string-heavy   | actor         |  11,351 |  55.49 |  49.39 |
+| string-heavy   | payload       |  11,351 |  57.06 |  52.25 |
+| string-heavy   | id            |  11,351 |  59.43 |  56.58 |
+| nested-once    | payload       |  11,353 |  79.50 |  53.06 |
+| short-key      | x             | 100,000 |  12.47 |  13.03 |
+| matching-value | x             | 100,000 |  22.39 |  13.33 |
+
+The largest gains came from avoiding unnecessary fallback. The
+`nested-once` fixture prepends two records, with a nested `payload` in
+the second. The two compact fixtures differ only in whether a sibling
+string equals the selected key. All cases check the emitted count.
+
+Whole-record timings varied. Two follow-up runs in alternating order
+gave v24 medians of 45.06 and 46.36 ms and v25 medians of 45.91 and
+45.22 ms. Treat the whole-record difference as inconclusive. The
+short-key case showed a small regression. A separate single-character
+search helped `x` but lost time on letters common in the rest of the
+input, so we kept one property check. At 1 KiB, few large records fit
+in each chunk and the benefit from batching is less predictable.
+
+The property suite runs the current synchronous selector with paths.
+The standard selection suite now labels the public parser `current`
+instead of using the historical v21 label.
+
+```sh
+pnpm run bench:select 65536 9 --properties
+pnpm run bench:select 1024 7 --properties
+```

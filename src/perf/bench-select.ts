@@ -1,13 +1,15 @@
 // Run each implementation in its own process to keep JIT feedback independent.
-// Usage: pnpm run bench:select [chunk bytes] [odd number of timed runs]
+// Usage: pnpm run bench:select [chunk bytes] [odd number of timed runs] [--properties]
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 import { jsonOverTimeV19 } from '../attempts/v19-value-intern-arena.js';
 import * as v20 from '../attempts/v20-native-slices.js';
 import { EACH, selectJson, type JsonListener, type JsonParser } from '../index.js';
 import { getFixture } from './lib/fixtures.js';
 
-const [sizeArg, runsArg, fixture, selection, implementation] = process.argv.slice(2);
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { properties: { type: 'boolean' } } });
+const [sizeArg, runsArg, fixture, selection, implementation] = positionals;
 const chunkSize = Number(sizeArg ?? 65536);
 const runs = Number(runsArg ?? 7);
 if (!Number.isSafeInteger(chunkSize) || chunkSize < 1 || !Number.isSafeInteger(runs) || runs < 1 || !(runs % 2))
@@ -16,9 +18,27 @@ if (!Number.isSafeInteger(chunkSize) || chunkSize < 1 || !Number.isSafeInteger(r
 if (!fixture) {
   console.log(`${process.version} ${process.arch}, ${chunkSize}-byte chunks, ${runs} timed runs per process`);
   console.log('fixture\tselection\tparser\tcount\tmedian ms\tmin ms\tmax ms\tops/s\tMB/s\tfirst ms\tlive Δ MiB');
-  for (const name of ['string-heavy', 'number-heavy', 'deeply-nested', 'non-ascii']) {
-    for (const field of name === 'string-heavy' ? ['rows', 'actor', 'payload'] : ['rows']) {
-      for (const parser of field === 'rows' ? ['native', 'v19', 'v20', 'v21'] : ['v19', 'v20', 'v21']) {
+  const cases = values.properties
+    ? {
+        'string-heavy': ['rows', 'actor', 'payload', 'id'],
+        'nested-once': ['payload'],
+        'short-key': ['x'],
+        'matching-value': ['x'],
+      }
+    : {
+        'string-heavy': ['rows', 'actor', 'payload'],
+        'number-heavy': ['rows'],
+        'deeply-nested': ['rows'],
+        'non-ascii': ['rows'],
+      };
+  for (const [name, fields] of Object.entries(cases)) {
+    for (const field of fields) {
+      const parsers = values.properties
+        ? ['current']
+        : field === 'rows'
+          ? ['native', 'v19', 'v20', 'current']
+          : ['v19', 'v20', 'current'];
+      for (const parser of parsers) {
         const child = spawnSync(
           process.execPath,
           ['--expose-gc', fileURLToPath(import.meta.url), String(chunkSize), String(runs), name, field, parser],
@@ -35,7 +55,7 @@ if (!fixture) {
 
 function createParser(emit: JsonListener): JsonParser {
   const key = selection === 'rows' ? '' : selection!;
-  if (implementation === 'v21') return selectJson(key ? [EACH, key] : [EACH], emit);
+  if (implementation === 'current') return selectJson(key ? [EACH, key] : [EACH], emit);
   if (implementation === 'v20') return v20.selectJson(key ? [v20.EACH, key] : [v20.EACH], emit);
   const suffix = '.' + key;
   return jsonOverTimeV19((value, path) => {
@@ -54,8 +74,22 @@ function median(samples: number[]): number {
   return samples.sort((a, b) => a - b)[samples.length >> 1]!;
 }
 
+function input(name: string) {
+  let json: string;
+  if (name === 'nested-once') {
+    // The first row is always scanned individually. Put a nested key in
+    // the second row to force a fallback in the first native batch.
+    json =
+      '[\n  {"payload":0},\n  {\n    "payload":1,"child":{"payload":2}},' + getFixture('string-heavy').json.slice(1);
+  } else if (name === 'short-key' || name === 'matching-value') {
+    const value = name === 'short-key' ? 'y' : 'x';
+    json = JSON.stringify(Array.from({ length: 100_000 }, (_, x) => ({ x, value, other: x, name: 'abcdef' })));
+  } else return getFixture(name);
+  return { bytes: new TextEncoder().encode(json), json };
+}
+
 function measure() {
-  const { bytes, json } = getFixture(fixture!);
+  const { bytes, json } = input(fixture!);
   const expected: number = JSON.parse(json).length;
   function run(sample?: () => void) {
     const start = performance.now();

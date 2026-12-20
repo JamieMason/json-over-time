@@ -176,8 +176,12 @@ chunks, three warmups, three untimed heap measurements and seven timed runs.
 
 - v19 filters the original all-events parser to the requested paths.
 - v20 parses one selected slice at a time.
-- v21 is the public selector with validated batching.
+- `current` is the public selector with validated batching.
 - Native decodes the complete UTF-8 input and parses it in one call.
+
+Run `pnpm run bench:select 65536 9 --properties` to focus on property
+selection with the public parser. It compares whole records, individual
+fields, repeated names at different depths and short keys in compact JSON.
 
 The table reports median, minimum and maximum document time, throughput,
 median time to first result and the change in live JS heap after GC just
