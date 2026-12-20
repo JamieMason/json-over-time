@@ -297,6 +297,27 @@ describe('selectValues', () => {
     expect(collect(json, [EACH, 'x'], 65536)).toStrictEqual(Array.from({ length: 100 }, () => [null, -0, [1]]).flat());
   });
 
+  test('rechecks duplicates after ambiguous windows and across parser reuse', () => {
+    const ambiguous = encoder.encode('{"x":1,"x":2,"child":{"x":3}},'.repeat(100));
+    const plain = encoder.encode('{"x":4},'.repeat(100));
+    const expected: number[] = [];
+    const values: JsonValue[] = [];
+    const parser = selectValues([EACH, 'x'], (v) => values.push(v));
+    for (const order of ['AAAAPPPPPPPA', 'PPPAPPA']) {
+      parser.onChunk(encoder.encode('['));
+      for (const kind of order) {
+        parser.onChunk(kind === 'A' ? ambiguous : plain);
+        for (let i = 0; i < 100; i++) {
+          if (kind === 'A') expected.push(1, 2);
+          else expected.push(4);
+        }
+      }
+      parser.onChunk(encoder.encode('{}]'));
+      parser.onDone();
+    }
+    expect(values).toStrictEqual(expected);
+  });
+
   test('validates input, applies the match limit and resets after a complete document', () => {
     const values: JsonValue[] = [];
     const parser = selectValues([], (v) => values.push(v), 3);

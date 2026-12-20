@@ -91,7 +91,8 @@ class SliceParser {
   private open = 0;
   private readonly projection?: { key: string; pattern: RegExp };
   private readonly batchDepth: number;
-  private ambiguous = false;
+  private retryDelay = 0;
+  private skipWindows = 0;
   private isKey = false;
   private escaped = false;
 
@@ -132,13 +133,17 @@ class SliceParser {
     if (this.token >= Token.Minus) this.endNumber('', 0);
     if (this.open || this.token !== Token.None || this.expect !== Expect.End) throw new SyntaxError('Incomplete JSON');
     this.expect = Expect.Value;
-    this.ambiguous = false;
+    this.retryDelay = this.skipWindows = 0;
   }
 
   private scan(text: string): void {
     let i = 0;
     // One speculative parse per window keeps work linear on irregular input.
-    let canBatch = this.batchDepth > 0 && !this.ambiguous && text.length >= 512;
+    let canBatch = this.batchDepth > 0 && text.length >= 512;
+    if (canBatch && this.skipWindows > 0) {
+      this.skipWindows--;
+      canBatch = false;
+    }
     while (i < text.length) {
       if (this.token === Token.String) {
         // No substring allocation for skipped strings.
@@ -308,9 +313,13 @@ class SliceParser {
     // No callbacks inside the try block. A listener's SyntaxError must
     // propagate without replaying any values.
     if (this.projection && !hasUnambiguousKeys(raw, values, this.projection.key, this.projection.pattern)) {
-      this.ambiguous = true;
+      // An isolated duplicate needn't disable batching for the whole document.
+      // Back off when a common key (e.g. id) keeps appearing at several depths.
+      this.retryDelay = Math.min(128, 4 * this.retryDelay + 1);
+      this.skipWindows = this.retryDelay;
       return start;
     }
+    this.retryDelay = 0;
     const listener = this.listener;
     if (!listener.paths) {
       frame.index += values.length;
