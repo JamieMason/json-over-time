@@ -51,7 +51,7 @@ const ULL_BYTES = new Uint8Array([0x75, 0x6c, 0x6c]); // "ull"
 const IDX_STR: string[] = Array.from({ length: 4096 }, (_, i) => String(i));
 
 // Shared across all parser instances (decode() without {stream:true} is stateless).
-const SHARED_DECODER = new TextDecoder('utf-8', { fatal: true });
+const SHARED_DECODER = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 // ─── Bulk-scan lookup tables ─────────────────────────────────────────────────
 // STR_INTERESTING[b] = 1 iff byte b ends a "boring" string run: '"', '\',

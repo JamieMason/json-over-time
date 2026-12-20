@@ -57,6 +57,11 @@ describe.each(ATTEMPTS)('$id $name', (a) => {
     );
   });
 
+  test('preserves a leading U+FEFF inside keys and string values', () => {
+    const json = '{"\uFEFFkey":"\uFEFFvalue","key":"value"}';
+    expect(JSON.stringify(parseChunked(json))).toBe(json);
+  });
+
   test('correctly parse valid unicode JSON', () => {
     fc.assert(
       fc.property(fc.json({ stringUnit: 'binary' }), (json) => {

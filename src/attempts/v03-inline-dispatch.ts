@@ -44,7 +44,7 @@ const ULL_BYTES = new Uint8Array([0x75, 0x6c, 0x6c]);
 
 const IDX_STR: string[] = Array.from({ length: 4096 }, (_, i) => String(i));
 
-const SHARED_DECODER = new TextDecoder('utf-8', { fatal: true });
+const SHARED_DECODER = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 // ─── Parse states ────────────────────────────────────────────────────────────
 
