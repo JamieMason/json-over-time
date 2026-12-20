@@ -1,57 +1,82 @@
 import type { JsonValue } from 'type-fest';
-import { JsonOverTime, jsonOverTime } from './index.js';
+import { jsonOverTimeV19 } from './attempts/v19-value-intern-arena.js';
+import { selectJson, WINDOW_BYTES, type Selector } from './select.js';
 
-export type JsonEvent = [JsonValue, string];
+export type JsonEvent = [value: JsonValue, path: string];
 
-export async function fromFetch(fetchPromise: Promise<Response>): Promise<ReadableStream<JsonEvent>> {
-  return fetchPromise.then(getReader).then(getJsonReadableStream);
+export async function fromFetch(
+  fetchPromise: Promise<Response>,
+  selector?: Selector,
+  maxChars?: number,
+): Promise<ReadableStream<JsonEvent>> {
+  const response = await fetchPromise;
+  if (!response.body) throw new Error('Response has no body');
+  return fromStream(response.body, selector, maxChars);
 }
 
-function getReader(response: Response): ReadableStreamDefaultReader<Uint8Array> {
-  if (!response.body) {
-    throw new Error('response.body is undefined');
-  }
-  const reader = response.body.getReader();
-  if (!reader) {
-    throw new Error('response.body.getReader() returned undefined');
-  }
-  return reader;
-}
+/** Read on demand, even when a source delivers the entire document in one chunk. */
+export function fromStream(
+  source: ReadableStream<Uint8Array>,
+  selector?: Selector,
+  maxChars?: number,
+): ReadableStream<JsonEvent> {
+  let controller: ReadableStreamDefaultController<JsonEvent>;
+  let emitted = false;
+  const emit = (value: JsonValue, path: string) => {
+    emitted = true;
+    controller.enqueue([value, path]);
+  };
+  const parser = selector === undefined ? jsonOverTimeV19(emit) : selectJson(selector, emit, maxChars);
+  const reader = source.getReader();
+  let chunk: Uint8Array | undefined;
+  let offset = 0;
+  let stopped = false;
 
-/**
- * Convert byte arrays of JSON data into a
- * Stream of parsed JavaScript Objects, Arrays, Strings etc.
- */
-function getJsonReadableStream(reader: ReadableStreamDefaultReader<Uint8Array>): ReadableStream<JsonEvent> {
-  return new ReadableStream<JsonEvent>({
-    start(controller) {
-      const parser: JsonOverTime = jsonOverTime((value, path) => {
-        controller.enqueue([value, path]);
-      });
-      return readNextChunk(controller, reader, parser);
+  async function cancel(reason: unknown) {
+    if (stopped) return;
+    stopped = true;
+    chunk = undefined;
+    try {
+      await reader.cancel(reason);
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
+  return new ReadableStream<JsonEvent>(
+    {
+      start(output) {
+        controller = output;
+      },
+      async pull() {
+        emitted = false;
+        try {
+          while (!emitted) {
+            if (!chunk) {
+              const result = await reader.read();
+              if (stopped) return;
+              if (result.done) {
+                parser.onDone();
+                controller.close();
+                reader.releaseLock();
+                stopped = true;
+                return;
+              }
+              chunk = result.value;
+              offset = 0;
+            }
+            const end = Math.min(offset + WINDOW_BYTES, chunk.length);
+            parser.onChunk(chunk.subarray(offset, end));
+            offset = end;
+            if (offset === chunk.length) chunk = undefined;
+          }
+        } catch (error) {
+          controller.error(error);
+          await cancel(error);
+        }
+      },
+      cancel,
     },
-  });
-}
-
-/** Parse the next batch of bytes */
-async function readNextChunk(
-  controller: ReadableStreamDefaultController<JsonEvent>,
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-  parser: JsonOverTime,
-): Promise<ReadableStreamReadResult<JsonEvent> | void> {
-  // wait for data
-  const { done, value } = await reader.read();
-
-  // clean up now that there is no more data
-  if (done) {
-    parser.onDone();
-    controller.close();
-    return;
-  }
-
-  // feed the chunk into the parser
-  parser.onChunk(value);
-
-  // ask for another batch of bytes
-  return readNextChunk(controller, reader, parser);
+    { highWaterMark: 0 },
+  );
 }
