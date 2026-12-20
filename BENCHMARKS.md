@@ -244,3 +244,58 @@ instead of using the historical v21 label.
 pnpm run bench:select 65536 9 --properties
 pnpm run bench:select 1024 7 --properties
 ```
+
+## v26 picking several fields, 20 December 2026
+
+`[EACH, pick('id', 'actor')]` returns one object per input record.
+Complete records in a window can share a native parse. For a record
+spanning windows, the incremental parser keeps only the requested values
+and checks the rest of the JSON as it arrives. A picked record uses the
+last occurrence of each key, so native batches need no duplicate-key scan.
+
+The [selection benchmark](src/perf/bench-select.ts) compares three ways
+to produce the same objects and paths through synchronous callbacks.
+
+- **Separate** feeds one parser per field and joins matches by array index.
+- **Manual** selects whole records and copies the fields in a handwritten callback.
+- **Pick** names the fields in one selector.
+
+Both fixtures have every requested field exactly once per row. The event
+fixture has 11,351 records. The compact fixture has 100,000 small records
+with four fields each. Each case runs in a fresh Node v24.22.3 arm64
+process. After timing, the harness compares every result and path with
+a projection of the original document parsed by `JSON.parse`.
+
+| Input   | Fields             | Chunk  | Separate ms | Manual ms | Pick ms |
+| ------- | ------------------ | ------ | ----------: | --------: | ------: |
+| Events  | id, actor          | 64 KiB |      163.45 |     47.99 |   44.18 |
+| Events  | id, actor, payload | 64 KiB |      171.69 |     48.78 |   48.64 |
+| Compact | id, actor          | 64 KiB |       36.19 |      9.59 |   12.46 |
+| Compact | id, actor, payload | 64 KiB |       52.91 |     10.16 |   17.27 |
+| Events  | id, actor          | 1 KiB  |      144.18 |    102.50 |   73.92 |
+| Events  | id, actor, payload | 1 KiB  |      244.28 |    102.13 |  102.84 |
+| Compact | id, actor          | 1 KiB  |       47.37 |     13.66 |   17.35 |
+| Compact | id, actor, payload | 1 KiB  |       68.90 |     13.27 |   18.93 |
+
+These are medians of nine runs at 64 KiB and seven at 1 KiB from a repeat
+of the full comparison. The machine was busy. In the first run the
+64 KiB two-field event case varied from 57.81 to 186.66 ms for pick.
+Treat small differences as inconclusive until repeated on a quiet machine.
+
+Picking two fields can avoid building a large payload when records span
+chunks. Including the payload brought event timings close to manual
+projection. On compact records the handwritten callback consistently won.
+Specializing object construction for two fields helped that compact case
+but did little for events, and the three-field variant slowed down.
+The implementation uses a single set of field names for all record shapes.
+
+In a separate memory check, a record with a 128 MiB unselected string
+between two small fields was fed in 16 KiB chunks. Both fields were
+returned with `maxChars` set to 5 and a 16 MiB V8 old-space limit. That
+limit covers only part of process memory. Picked values still occupy
+memory together until their record closes.
+
+```sh
+pnpm run bench:select 65536 9 --pick
+pnpm run bench:select 1024 7 --pick
+```

@@ -1,14 +1,20 @@
 // Run each implementation in its own process to keep JIT feedback independent.
-// Usage: pnpm run bench:select [chunk bytes] [odd number of timed runs] [--properties]
+// Usage: pnpm run bench:select [chunk bytes] [odd number of timed runs] [--properties | --pick]
+import { deepStrictEqual } from 'node:assert';
 import { spawnSync } from 'node:child_process';
+import type { JsonObject } from 'type-fest';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { jsonOverTimeV19 } from '../attempts/v19-value-intern-arena.js';
 import * as v20 from '../attempts/v20-native-slices.js';
-import { EACH, selectJson, type JsonListener, type JsonParser } from '../index.js';
+import { EACH, pick, selectJson, type JsonListener, type JsonParser } from '../index.js';
 import { getFixture } from './lib/fixtures.js';
 
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { properties: { type: 'boolean' } } });
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
+  options: { properties: { type: 'boolean' }, pick: { type: 'boolean' } },
+});
+if (values.pick && values.properties) throw new Error('Choose either --pick or --properties');
 const [sizeArg, runsArg, fixture, selection, implementation] = positionals;
 const chunkSize = Number(sizeArg ?? 65536);
 const runs = Number(runsArg ?? 7);
@@ -18,26 +24,24 @@ if (!Number.isSafeInteger(chunkSize) || chunkSize < 1 || !Number.isSafeInteger(r
 if (!fixture) {
   console.log(`${process.version} ${process.arch}, ${chunkSize}-byte chunks, ${runs} timed runs per process`);
   console.log('fixture\tselection\tparser\tcount\tmedian ms\tmin ms\tmax ms\tops/s\tMB/s\tfirst ms\tlive Δ MiB');
-  const cases = values.properties
-    ? {
-        'string-heavy': ['rows', 'actor', 'payload', 'id'],
-        'nested-once': ['payload'],
-        'short-key': ['x'],
-        'matching-value': ['x'],
-      }
-    : {
-        'string-heavy': ['rows', 'actor', 'payload'],
-        'number-heavy': ['rows'],
-        'deeply-nested': ['rows'],
-        'non-ascii': ['rows'],
-      };
+  const cases = values.pick
+    ? { 'string-heavy': ['id+actor', 'id+actor+payload'], compact: ['id+actor', 'id+actor+payload'] }
+    : values.properties
+      ? {
+          'string-heavy': ['rows', 'actor', 'payload', 'id'],
+          'nested-once': ['payload'],
+          'short-key': ['x'],
+          'matching-value': ['x'],
+        }
+      : {
+          'string-heavy': ['rows', 'actor', 'payload'],
+          'number-heavy': ['rows'],
+          'deeply-nested': ['rows'],
+          'non-ascii': ['rows'],
+        };
   for (const [name, fields] of Object.entries(cases)) {
     for (const field of fields) {
-      const parsers = values.properties
-        ? ['current']
-        : field === 'rows'
-          ? ['native', 'v19', 'v20', 'current']
-          : ['v19', 'v20', 'current'];
+      const parsers = implementations(field);
       for (const parser of parsers) {
         const child = spawnSync(
           process.execPath,
@@ -53,8 +57,57 @@ if (!fixture) {
   measure();
 }
 
+function implementations(field: string) {
+  if (values.pick) return ['separate', 'manual', 'pick'];
+  if (values.properties) return ['current'];
+  return field === 'rows' ? ['native', 'v19', 'v20', 'current'] : ['v19', 'v20', 'current'];
+}
+
+// All benchmark records contain each requested key exactly once. Deliver an
+// equivalent object and its index in all three modes, including assembly time.
+function createPicker(fields: string, emit: JsonListener): JsonParser {
+  const payload = fields === 'id+actor+payload';
+  if (implementation === 'pick') {
+    return selectJson([EACH, payload ? pick('id', 'actor', 'payload') : pick('id', 'actor')], emit);
+  }
+  if (implementation === 'manual') {
+    return selectJson([EACH], (value, path) => {
+      const row = value as JsonObject;
+      emit(
+        payload
+          ? { id: row['id']!, actor: row['actor']!, payload: row['payload']! }
+          : { id: row['id']!, actor: row['actor']! },
+        path,
+      );
+    });
+  }
+  const keys = fields.split('+');
+  const pending = new Map<string, JsonObject>();
+  const parsers = keys.map((key) =>
+    selectJson([EACH, key], (value, path) => {
+      const index = path.slice(0, path.indexOf('.'));
+      const row = pending.get(index) ?? {};
+      row[key] = value;
+      if (row['id'] !== undefined && row['actor'] !== undefined && (!payload || row['payload'] !== undefined)) {
+        pending.delete(index);
+        emit(row, index);
+      } else pending.set(index, row);
+    }),
+  );
+  return {
+    onChunk(bytes) {
+      for (const parser of parsers) parser.onChunk(bytes);
+    },
+    onDone() {
+      for (const parser of parsers) parser.onDone();
+      if (pending.size) throw new Error('Unmatched fields');
+    },
+  };
+}
+
 function createParser(emit: JsonListener): JsonParser {
   const key = selection === 'rows' ? '' : selection!;
+  if (key.includes('+')) return createPicker(key, emit);
   if (implementation === 'current') return selectJson(key ? [EACH, key] : [EACH], emit);
   if (implementation === 'v20') return v20.selectJson(key ? [v20.EACH, key] : [v20.EACH], emit);
   const suffix = '.' + key;
@@ -81,6 +134,10 @@ function input(name: string) {
     // the second row to force a fallback in the first native batch.
     json =
       '[\n  {"payload":0},\n  {\n    "payload":1,"child":{"payload":2}},' + getFixture('string-heavy').json.slice(1);
+  } else if (name === 'compact') {
+    json = JSON.stringify(
+      Array.from({ length: 100_000 }, (_, id) => ({ id, actor: id + 10, repo: id + 20, payload: false })),
+    );
   } else if (name === 'short-key' || name === 'matching-value') {
     const value = name === 'short-key' ? 'y' : 'x';
     json = JSON.stringify(Array.from({ length: 100_000 }, (_, x) => ({ x, value, other: x, name: 'abcdef' })));
@@ -129,6 +186,22 @@ function measure() {
   const timings = Array.from({ length: runs }, () => run());
   const times = timings.map((t) => t.elapsed);
   const ms = median(times);
+  if (selection?.includes('+')) {
+    // Keep the reference document and comparison work out of timed and heap samples.
+    const rows: JsonObject[] = JSON.parse(json);
+    const keys = selection.split('+');
+    let i = 0;
+    const parser = createPicker(selection, (row, path) => {
+      const source = rows[i]!;
+      deepStrictEqual(path, String(i++));
+      deepStrictEqual(row, Object.fromEntries(keys.map((key) => [key, source[key]])));
+    });
+    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+      parser.onChunk(bytes.subarray(offset, offset + chunkSize));
+    }
+    parser.onDone();
+    deepStrictEqual(i, expected);
+  }
   console.log(
     [
       fixture,

@@ -107,8 +107,9 @@ export function createParser(selector: Selector, listener: Listener, maxChars = 
   if (!Array.isArray(selector)) throw new TypeError('Expected an array of property names or EACH');
   for (let i = 0; i < selector.length; i++) {
     const segment = selector[i];
-    if (typeof segment !== 'string' && segment !== EACH && !(i === selector.length - 1 && segment instanceof PickFields))
-      throw new TypeError('Expected a property name, EACH or a final pick()');
+    if (typeof segment === 'string' || segment === EACH) continue;
+    if (i === selector.length - 1 && segment instanceof PickFields) continue;
+    throw new TypeError('Expected a property name, EACH or a final pick()');
   }
   if (typeof listener.emit !== 'function') throw new TypeError('Expected a listener');
   if (!Number.isSafeInteger(maxChars) || maxChars < 1) throw new RangeError('Invalid maxChars');

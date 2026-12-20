@@ -101,26 +101,55 @@ temporary memory use and leave one source read outstanding while the
 consumer is paused. Keep it off for strict read-by-read demand or when
 chunks arrive one at a time with gaps.
 
+## Picking several properties
+
+End a selector with `pick(...names)` to receive one object per matching
+record. This works with callbacks and all stream adapters. The example
+selects two fields from each event in a top-level array.
+
+```ts
+import { EACH, pick, fromFetch } from 'json-over-time';
+
+const events = await fromFetch(fetch('/events.json'), [EACH, pick('id', 'actor')]);
+for await (const [event, path] of events) {
+  console.log(path, event); // '0', { id: '42', actor: { login: 'Ada' } }
+}
+```
+
+The parser emits the result when the object closes. The path identifies
+the original record. Arrays, primitives and `null` at that position are
+skipped. Missing properties are omitted, so an object with no requested
+fields yields `{}`. A present `null` is preserved. Each name is a literal
+own property, including names containing dots. Repeated names in the
+request are deduplicated. For duplicate keys in the input, the last
+value wins, as it does inside a whole object parsed by `JSON.parse`.
+
+The size limit applies to each requested property's JSON value, including
+each occurrence of a duplicate. The parser can skip a much larger sibling.
+It holds the picked fields for the current object until delivery. Native
+batches can temporarily materialize other fields within a 64 KiB window.
+
 ## Choosing a selector
 
-| Selector                           | What the listener receives                                                 |
-| ---------------------------------- | -------------------------------------------------------------------------- |
-| `[EACH]`                           | Every element of a top-level array                                         |
-| `['items', EACH]`                  | Each element of the root object's `items` array                            |
-| `[EACH, 'actor', 'login']`         | Each event's actor login                                                   |
-| `['data.v1', 'items', EACH, EACH]` | Elements of nested arrays under the literal key `data.v1` and then `items` |
-| `[]`                               | One complete root value, subject to the match size limit                   |
+| Selector                              | What the listener receives                                                 |
+| ------------------------------------- | -------------------------------------------------------------------------- |
+| `[EACH]`                              | Every element of a top-level array                                         |
+| `['items', EACH]`                     | Each element of the root object's `items` array                            |
+| `[EACH, 'actor', 'login']`            | Each event's actor login                                                   |
+| `['items', EACH, pick('id', 'name')]` | One object with the requested fields per object in `items`                 |
+| `['data.v1', 'items', EACH, EACH]`    | Elements of nested arrays under the literal key `data.v1` and then `items` |
+| `[]`                                  | One complete root value, subject to the match size limit                   |
 
 Strings match literal object keys. `EACH` matches array elements. Missing
 properties produce no event. A selected `null` does produce an event. Paths
 are dot-separated display strings, so keys containing dots or empty strings
 can make them ambiguous. Keep the selector as an array.
 
-Each matching occurrence is delivered in source order, including duplicate
-keys. Inside a selected object, ordinary `JSON.parse` semantics apply, including
-the last value winning for duplicate keys. When you need several fields per
-record, selecting the whole record with `[EACH]` and reading those fields in
-your callback is often fastest.
+A literal key selector delivers each matching occurrence in source order,
+including duplicate keys. Inside a selected object, ordinary `JSON.parse`
+semantics apply, including the last value winning for duplicate keys.
+For compact records where you need most fields, selecting the whole record
+with `[EACH]` and reading those fields in your callback can be faster.
 
 ## Feeding chunks directly
 
@@ -182,6 +211,8 @@ chunks, three warmups, three untimed heap measurements and seven timed runs.
 Run `pnpm run bench:select 65536 9 --properties` to focus on property
 selection with the public parser. It compares whole records, individual
 fields, repeated names at different depths and short keys in compact JSON.
+Use `pnpm run bench:select 65536 9 --pick` to compare picking two or three
+fields with projecting whole records and joining separate selectors.
 
 The table reports median, minimum and maximum document time, throughput,
 median time to first result and the change in live JS heap after GC just
