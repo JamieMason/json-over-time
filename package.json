@@ -8,6 +8,8 @@
   "author": "Jamie Mason <jamie@foldleft.io> (https://github.com/JamieMason)",
   "repository": "JamieMason/json-over-time.git",
   "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "scripts": {
     "bench": "yarn build && node dist/perf/bench.js",
     "bench:isolated": "yarn build && scripts/bench-isolated.sh",
@@ -22,6 +24,9 @@
     "microbench": "yarn build && node --expose-gc dist/perf/microbench.js",
     "test": "vitest run"
   },
+  "dependencies": {
+    "type-fest": "6.0.3"
+  },
   "devDependencies": {
     "@types/benchmark": "2.1.5",
     "@types/node": "26.6.12",
@@ -31,7 +36,6 @@
     "fast-check": "5.0.1",
     "oxfmt": "0.83.0",
     "oxlint": "1.98.0",
-    "type-fest": "6.0.3",
     "typescript": "7.1.2",
     "vite": "8.4.4",
     "vitest": "5.1.2"

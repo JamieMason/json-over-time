@@ -1,0 +1,248 @@
+import * as fc from 'fast-check';
+import type { JsonValue } from 'type-fest';
+import { describe, expect, test } from 'vitest';
+import { EACH, selectJson as current, type Selector } from './index.js';
+import { EACH as v20Each, selectJson as v20 } from './attempts/v20-native-slices.js';
+
+const encoder = new TextEncoder();
+type Event = [JsonValue, string];
+
+const baseline: typeof current = (selector, emit, limit) =>
+  v20(
+    selector.map((s) => (s === EACH ? v20Each : s)),
+    emit,
+    limit,
+  );
+
+describe.each([
+  ['v20', baseline],
+  ['public', current],
+] as const)('%s selection', (_, selectJson) => {
+  function collect(json: string, selector: Selector, size = 1, limit?: number): Event[] {
+    const events: Event[] = [];
+    const parser = selectJson(selector, (value, path) => events.push([value, path]), limit);
+    const bytes = encoder.encode(json);
+    for (let i = 0; i < bytes.length; i += size) parser.onChunk(bytes.subarray(i, i + size));
+    parser.onDone();
+    return events;
+  }
+
+  test('emits a completed match before the parent closes and supports input buffer reuse', () => {
+    const events: Event[] = [];
+    const parser = selectJson([EACH, 'actor'], (v, p) => events.push([v, p]));
+    const first = encoder.encode('[{"actor":{"id":');
+    parser.onChunk(first);
+    first.fill(0);
+    expect(events).toEqual([]);
+    parser.onChunk(encoder.encode('1}'));
+    expect(events).toEqual([[{ id: 1 }, '0.actor']]);
+    parser.onChunk(encoder.encode('},{"other":{"actor":2}},{"actor":null}]'));
+    parser.onDone();
+    expect(events).toEqual([
+      [{ id: 1 }, '0.actor'],
+      [null, '2.actor'],
+    ]);
+    parser.onChunk(encoder.encode('[{"actor":false}]'));
+    parser.onDone();
+    expect(events.at(-1)).toEqual([false, '0.actor']);
+  });
+
+  test('matches literal keys, decodes escapes and ignores lookalikes', () => {
+    const json = String.raw`{"a.b":[{"\u0061ctor":"\"}][,🙂\\","actor":"hi"},{"actor":-0}],"a":{"b":[{"actor":0}]}}`;
+    const expected = [
+      ['"}][,🙂\\', 'a.b.0.actor'],
+      ['hi', 'a.b.0.actor'],
+      [-0, 'a.b.1.actor'],
+    ];
+    for (let size = 1; size <= json.length; ++size)
+      expect(collect(json, ['a.b', EACH, 'actor'], size)).toEqual(expected);
+    expect(collect('{"0":1}', [EACH])).toEqual([]);
+    expect(collect('[1]', ['0'])).toEqual([]);
+    expect(collect('{"":23}', [''])).toEqual([[23, '']]);
+  });
+
+  test('matches nested arrays and returns native objects with own special keys', () => {
+    const json = '[[],[{},{"items":[{"__proto__":1,"n":-1.2e+3},true,null,["a"]]}]]';
+    const items = JSON.parse(json)[1][1].items;
+    expect(collect(json, [EACH, EACH, 'items', EACH])).toStrictEqual(
+      items.map((v: JsonValue, i: number) => [v, '1.1.items.' + i]),
+    );
+  });
+
+  test('ignores brackets and escaped quotes inside a selected container', () => {
+    const first = { x: ['}][', 'a"b', '\\', '\\"', '🪴'], y: { z: '}' } };
+    const json = JSON.stringify([first, {}]);
+    for (let size = 1; size <= json.length; size++) {
+      expect(collect(json, [EACH], size)).toStrictEqual([
+        [first, '0'],
+        [{}, '1'],
+      ]);
+    }
+  });
+
+  test('rejects malformed and incomplete matched slices', () => {
+    for (const json of ['[{"a":1,}]', '[[1,2}', '[{"a":true', '[1e,2]', '[{"x":01}]']) {
+      expect(() => collect(json, [EACH])).toThrow(SyntaxError);
+    }
+  });
+
+  test('agrees with native parsing for arbitrary matches and skipped siblings', () => {
+    fc.assert(
+      fc.property(fc.json(), fc.json(), fc.integer({ min: 1, max: 128 }), (a, b, size) => {
+        const json = `[{"skip":${a},"x":${b}},{"x":${a},"other":${b}}]`;
+        expect(collect(json, [EACH, 'x'], size)).toStrictEqual([
+          [JSON.parse(b), '0.x'],
+          [JSON.parse(a), '1.x'],
+        ]);
+        expect(collect(a, [], size)).toStrictEqual([[JSON.parse(a), '']]);
+      }),
+    );
+  });
+
+  test('applies the source limit only to matches, even across internal windows', () => {
+    const huge = 'x'.repeat(200_000);
+    const json = JSON.stringify({ [huge]: huge, skipped: [huge, { x: huge }], x: '🙂' });
+    for (const size of [31, json.length * 2]) {
+      expect(collect(json, ['x'], size, 4)).toEqual([['🙂', 'x']]);
+      expect(() => collect(json, ['x'], size, 3)).toThrow(RangeError);
+      expect(() => collect(json, ['skipped'], size, 32)).toThrow(RangeError);
+    }
+    expect(collect('123', [], 1, 3)).toEqual([[123, '']]);
+    expect(() => collect('123', [], 1, 2)).toThrow(RangeError);
+    expect(() => collect('true', [], 1, 0)).toThrow(RangeError);
+  });
+
+  test('handles a selected object spanning several internal windows', () => {
+    const value = { name: '🍓'.repeat(50000), nested: [{ x: 1 }] };
+    expect(collect(JSON.stringify([value]), [EACH], 1_000_000)).toStrictEqual([[value, '0']]);
+  });
+
+  test.each([
+    '',
+    '[',
+    '{',
+    '[1,]',
+    '{"x":1,}',
+    '{"x" 2}',
+    '{"x":}',
+    '{"x":1]',
+    '1 2',
+    'trux',
+    'nul',
+    '01',
+    '1e+',
+    '-.',
+    '2.',
+    '[-]',
+    '[1 2]',
+    '"abc',
+    '"\\x"',
+    '"\\u0abg"',
+    '"\n"',
+    '{"skip":[0,]}',
+  ])('rejects invalid JSON including skipped input %j', (json) => {
+    expect(() => collect(json, ['missing'])).toThrow(SyntaxError);
+  });
+
+  test('rejects invalid or truncated UTF-8 in ignored strings', () => {
+    for (const bytes of [
+      [34, 0xc3, 34],
+      [34, 0xc3],
+    ]) {
+      const parser = selectJson(['missing'], () => {});
+      expect(() => {
+        parser.onChunk(new Uint8Array(bytes));
+        parser.onDone();
+      }).toThrow();
+    }
+  });
+
+  test('batches preserve path indexes, missing fields, duplicate keys and escaped spellings', () => {
+    const rows = [
+      '{"actor":1,"actor":2}',
+      String.raw`{"\u0061ctor":"hi","actor":null}`,
+      '{"actor":{"actor":3}}',
+      '{"note":"actor","nested":{"actor":4}}',
+      '["actor"]',
+      'false',
+      'null',
+      '{"actor":-0}',
+    ];
+    for (const row of rows) {
+      const json = '[' + ['{"actor":0}', '{"actor":1}', row, ...Array(250).fill('{"actor":42}')].join(',') + ']';
+      expect(collect(json, [EACH, 'actor'], 65536)).toStrictEqual(collect(json, [EACH, 'actor'], 11));
+    }
+  });
+
+  test('mixed arrays across windows match native values and keep indexes for missing fields', () => {
+    const rows = Array.from({ length: 6000 }, (_, i) => (i % 7 === 0 ? null : { x: i, y: [i, '🪴'] }));
+    const json = JSON.stringify({ nested: [{ rows }, { rows }] });
+    const expected = [0, 1].flatMap((n) => rows.flatMap((r, i) => (r ? [[r.x, `nested.${n}.rows.${i}.x`]] : [])));
+    for (const size of [997, 4096, 65536, 1000000]) {
+      expect(collect(json, ['nested', EACH, 'rows', EACH, 'x'], size)).toStrictEqual(expected);
+    }
+  });
+
+  test('objects with special keys and primitive rows use only own object properties', () => {
+    for (const key of ['__proto__', 'constructor', 'toString', 'length', '0', 'a/b', 'a.b', '💡']) {
+      const json = JSON.stringify(Array.from({ length: 150 }, (_, i) => [{ [key]: i }, [], {}, 'hi', null]).flat());
+      expect(collect(json, [EACH, key], 65536)).toStrictEqual(collect(json, [EACH, key], 19));
+    }
+  });
+
+  test('a false separator inside a string or a nested object cannot consume input', () => {
+    const rows = Array.from({ length: 100 }, (_, i) => ({ id: i, s: '}, {', children: [{ id: i }, { id: i + 1 }] }));
+    const json = JSON.stringify(rows);
+    const expected = rows.map((v, i) => [v, String(i)]);
+    expect(collect(json, [EACH], 65536)).toStrictEqual(expected);
+    expect(collect(json, [EACH], 2048)).toStrictEqual(expected);
+    const strings = Array(256).fill('a,b,c');
+    expect(collect(JSON.stringify(strings), [EACH], 1500)).toEqual(strings.map((v, i) => [v, String(i)]));
+  });
+
+  test('applies limits equally to batched and split input and catches trailing errors', () => {
+    const items = '0,'.repeat(1500);
+    for (const size of [1, 65536]) {
+      expect(() => collect('[' + items + '12345,6]', [EACH], size, 4)).toThrow(RangeError);
+      for (const tail of ['1,]', 'x,2]', '2', '3]true', '[1},4]']) {
+        expect(() => collect('[' + items + tail, [EACH], size)).toThrow(SyntaxError);
+      }
+    }
+  });
+
+  test('does not replay a batch if the listener throws SyntaxError', () => {
+    let calls = 0;
+    const error = new SyntaxError('listener');
+    const parser = selectJson([EACH], () => {
+      if (++calls === 3) throw error;
+    });
+    expect(() => parser.onChunk(encoder.encode(JSON.stringify(Array(2000).fill(0))))).toThrow(error);
+    expect(calls).toBe(3);
+  });
+
+  test('long matches and skipped keys in one-byte chunks', () => {
+    const text = '中'.repeat(5000);
+    expect(collect(JSON.stringify({ [text]: true, x: text }), ['x'])).toEqual([[text, 'x']]);
+  });
+
+  test('random array selections agree across batch and token boundaries', () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.jsonValue(), { minLength: 1, maxLength: 8 }),
+        fc.integer({ min: 1024, max: 8192 }),
+        (values, size) => {
+          const rows = Array.from({ length: 80 }, (_, i) => ({ x: values[i % values.length], i }));
+          const json = JSON.stringify(rows);
+          const native = JSON.parse(json);
+          expect(collect(json, [EACH], size)).toStrictEqual(
+            native.map((row: JsonValue, i: number) => [row, String(i)]),
+          );
+          expect(collect(json, [EACH, 'x'], size)).toStrictEqual(
+            native.map((row: { x: JsonValue }, i: number) => [row.x, i + '.x']),
+          );
+        },
+      ),
+      { numRuns: 25 },
+    );
+  });
+});
