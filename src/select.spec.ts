@@ -1,7 +1,7 @@
 import * as fc from 'fast-check';
 import type { JsonValue } from 'type-fest';
 import { describe, expect, test } from 'vitest';
-import { EACH, selectJson as current, type Selector } from './index.js';
+import { EACH, selectJson as current, selectValues, type Selector } from './index.js';
 import { EACH as v20Each, selectJson as v20 } from './attempts/v20-native-slices.js';
 
 const encoder = new TextEncoder();
@@ -244,5 +244,56 @@ describe.each([
       ),
       { numRuns: 25 },
     );
+  });
+});
+
+describe('selectValues', () => {
+  function collect(json: string, selector: Selector, size: number) {
+    const values: JsonValue[] = [];
+    const parser = selectValues(selector, (...args) => {
+      if (args.length !== 1) throw new Error('Expected only the selected value');
+      values.push(args[0]);
+    });
+    const bytes = encoder.encode(json);
+    for (let i = 0; i < bytes.length; i += size) parser.onChunk(bytes.subarray(i, i + size));
+    parser.onDone();
+    return values;
+  }
+
+  test('skips paths for scalar matches and native batches at any depth', () => {
+    const rows = Array.from({ length: 1000 }, (_, i) => (i % 7 ? { x: [i, '🪴'] } : {}));
+    const json = JSON.stringify({ items: [rows, rows] });
+    for (const size of [1, 4096, 65536]) {
+      expect(collect(json, ['items', EACH, EACH], size)).toStrictEqual([...rows, ...rows]);
+      const values = rows.flatMap((r) => (r.x ? [r.x] : []));
+      expect(collect(json, ['items', EACH, EACH, 'x'], size)).toStrictEqual([...values, ...values]);
+    }
+  });
+
+  test('retains duplicate and escaped keys, null, signed zero and nested arrays', () => {
+    const row = String.raw`{"x":null,"x":-0,"\u0078":[1],"other":{"x":2}}`;
+    const json = '[' + Array(100).fill(row).join(',') + ']';
+    expect(collect(json, [EACH, 'x'], 65536)).toStrictEqual(Array.from({ length: 100 }, () => [null, -0, [1]]).flat());
+  });
+
+  test('validates input, applies the match limit and resets after a complete document', () => {
+    const values: JsonValue[] = [];
+    const parser = selectValues([], (v) => values.push(v), 3);
+    parser.onChunk(encoder.encode('123'));
+    parser.onDone();
+    parser.onChunk(encoder.encode('[0]'));
+    parser.onDone();
+    expect(values).toStrictEqual([123, [0]]);
+    expect(() => parser.onChunk(encoder.encode('1234'))).toThrow(RangeError);
+    expect(() => collect('[1,', [EACH], 1)).toThrow(SyntaxError);
+    expect(() => collect('[1,{"bad":}]', [EACH], 512)).toThrow(SyntaxError);
+  });
+
+  test('preserves path arguments for selectJson listeners with a default parameter', () => {
+    const paths: string[] = [];
+    const parser = current([EACH], (_v, path = 'missing') => paths.push(path));
+    parser.onChunk(encoder.encode('[null,true]'));
+    parser.onDone();
+    expect(paths).toEqual(['0', '1']);
   });
 });

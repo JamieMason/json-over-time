@@ -6,6 +6,9 @@ export interface JsonParser {
 }
 
 export type JsonListener = (value: JsonValue, path: string) => void;
+export type ValueListener = (value: JsonValue) => void;
+
+type Listener = { paths: true; emit: JsonListener } | { paths: false; emit: ValueListener };
 
 /** Match every array element. Strings always denote literal object keys. */
 export const EACH = Symbol('each');
@@ -55,14 +58,23 @@ interface Frame {
  * Reuse after onDone() succeeds. Discard the parser on any error.
  * maxChars bounds one match's JSON source in UTF-16 code units.
  */
-export function selectJson(selector: Selector, emit: JsonListener, maxChars = 1024 * 1024): JsonParser {
+export function selectJson(selector: Selector, emit: JsonListener, maxChars?: number): JsonParser {
+  return createParser(selector, { paths: true, emit }, maxChars);
+}
+
+/** Emit exactly one argument per match, skipping path construction. */
+export function selectValues(selector: Selector, emit: ValueListener, maxChars?: number): JsonParser {
+  return createParser(selector, { paths: false, emit }, maxChars);
+}
+
+function createParser(selector: Selector, listener: Listener, maxChars = 1024 * 1024): JsonParser {
   if (!Array.isArray(selector)) throw new TypeError('Expected an array of property names or EACH');
   for (const segment of selector) {
     if (typeof segment !== 'string' && segment !== EACH) throw new TypeError('Expected a property name or EACH');
   }
-  if (typeof emit !== 'function') throw new TypeError('Expected a listener');
+  if (typeof listener.emit !== 'function') throw new TypeError('Expected a listener');
   if (!Number.isSafeInteger(maxChars) || maxChars < 1) throw new RangeError('Invalid maxChars');
-  return new SliceParser([...selector], emit, maxChars);
+  return new SliceParser([...selector], listener, maxChars);
 }
 
 class SliceParser {
@@ -90,7 +102,7 @@ class SliceParser {
 
   constructor(
     private readonly selector: Selector,
-    private readonly emit: JsonListener,
+    private readonly listener: Listener,
     private readonly maxChars: number,
   ) {
     // Batch whole array elements or one literal property per element.
@@ -291,11 +303,21 @@ class SliceParser {
       this.ambiguous = true;
       return start;
     }
-    for (const row of values) {
-      const index = frame.index++;
-      const path = frame.path ? frame.path + '.' + index : String(index);
-      if (key === undefined) this.emit(row, path);
-      else if (hasKey(row, key)) this.emit(row[key]!, path + '.' + key);
+    const listener = this.listener;
+    if (!listener.paths) {
+      frame.index += values.length;
+      if (key === undefined) {
+        for (const row of values) listener.emit(row);
+      } else {
+        for (const row of values) if (hasKey(row, key)) listener.emit(row[key]!);
+      }
+    } else {
+      for (const row of values) {
+        const index = frame.index++;
+        const path = frame.path ? frame.path + '.' + index : String(index);
+        if (key === undefined) listener.emit(row, path);
+        else if (hasKey(row, key)) listener.emit(row[key]!, path + '.' + key);
+      }
     }
     return end;
   }
@@ -305,8 +327,12 @@ class SliceParser {
     const matches = !parent || parent.matches;
     let path = '';
     if (matches && parent) {
-      const key = parent.key ?? String(parent.index++);
-      path = parent.path ? parent.path + '.' + key : key;
+      if (this.listener.paths) {
+        const key = parent.key ?? String(parent.index);
+        path = parent.path ? parent.path + '.' + key : key;
+      }
+      // The batch scanner also uses the index to recognize the first element.
+      if (parent.array) parent.index++;
     }
     if (matches && this.depth === this.selector.length) {
       this.start = i;
@@ -383,7 +409,9 @@ class SliceParser {
     this.expect = this.depth === 0 ? Expect.End : Expect.Delimiter;
     if (this.start >= 0) {
       this.checkLength(end);
-      this.emit(JSON.parse(this.take(text, end)), this.path);
+      const value: JsonValue = JSON.parse(this.take(text, end));
+      if (this.listener.paths) this.listener.emit(value, this.path);
+      else this.listener.emit(value);
     }
   }
 
