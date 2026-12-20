@@ -55,3 +55,45 @@ pnpm run bench:select 65536 15
 pnpm run bench:select 16384 15
 pnpm run bench:select 1024 15
 ```
+
+## v22 delivery experiment, 20 December 2026
+
+Use batches when many small values finish in each input chunk. The strongest
+result was the numeric array. Batching reduced 200,000 asynchronous deliveries
+to 59 and cut median elapsed time from 18.17 ms to 8.45 ms. Large records
+and actor selections showed little change relative to run-to-run variation.
+
+The [stream benchmark](src/perf/bench-streams.ts) compares the same selector
+with a synchronous callback, `fromFetch` events and `batchesFromFetch` batches.
+Each stream consumes a fresh in-memory response using async iteration. The
+consumer counts every match, including those inside batches. These times
+exclude network and application work.
+
+Node v24.22.3 on arm64, 64 KiB input chunks, three warmups and seven timed
+runs per process. Times are medians. Speedup compares batches with individual
+events. The last two columns list individual events first and batches second.
+
+| Selection          | Matches | Batches | Callback ms | Events ms | Batches ms | Speedup |      First ms |  Peak RSS MiB |
+| ------------------ | ------: | ------: | ----------: | --------: | ---------: | ------: | ------------: | ------------: |
+| string-heavy rows  |   11351 |     501 |       49.62 |     49.35 |      46.92 |   1.05× | 0.178 / 0.177 | 114.4 / 114.0 |
+| string-heavy actor |   11351 |     501 |       56.97 |     58.26 |      58.08 |   1.00× | 0.190 / 0.213 | 108.3 / 108.1 |
+| number-heavy rows  |  200000 |      59 |        7.27 |     18.17 |       8.45 |   2.15× | 0.255 / 0.210 |   87.0 / 84.5 |
+| deeply-nested rows |    2000 |      17 |        3.77 |      4.18 |       3.80 |   1.10× | 0.281 / 0.294 |   66.0 / 65.2 |
+| non-ascii rows     |   50000 |      40 |        3.21 |      6.55 |       4.04 |   1.62× | 0.178 / 0.145 |   75.5 / 70.9 |
+
+First-result timing ends when the consumer sees its first match. Peak RSS
+is the process high-water mark through the first complete pass in a fresh
+child process. It includes Node and a preloaded input buffer. Starting RSS
+was about 93 MiB for the large fixture and 62–65 MiB for the others. These
+values help spot large memory regressions. Small differences on a busy
+machine are inconclusive.
+
+A second comparison with 1 KiB chunks and five timed runs still favored
+batches for numbers (20.53 ms to 11.47 ms). The large fixture needed
+10,302 batches for 11,351 records, with similar times (99.22 ms to 98.28 ms).
+Batch delivery is opt-in and preserves the original value and path tuples.
+
+```sh
+pnpm run bench:streams 65536 15
+pnpm run bench:streams 1024 15
+```
