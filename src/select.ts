@@ -20,10 +20,12 @@ export type Selector = readonly Segment[] | readonly [...Segment[], PickFields];
 export class PickFields {
   readonly maxLength: number;
   readonly #names: Set<string>;
+  readonly #small?: readonly string[];
 
   constructor(keys: string[]) {
     if (!keys.length || keys.some((key) => typeof key !== 'string')) throw new TypeError('Expected property names');
     this.#names = new Set(keys);
+    if (this.#names.size <= 3 && !this.#names.has('__proto__')) this.#small = [...this.#names];
     this.maxLength = keys.reduce((max, key) => Math.max(max, key.length), 0);
     Object.freeze(this);
   }
@@ -34,6 +36,18 @@ export class PickFields {
 
   project(row: JsonObject): JsonObject {
     const result: JsonObject = {};
+    // Separate access sites let the engine specialize each property lookup.
+    // Keep __proto__ on the explicit data-property path below.
+    const keys = this.#small;
+    if (keys) {
+      const a = keys[0]!;
+      const b = keys[1];
+      const c = keys[2];
+      if (Object.hasOwn(row, a)) result[a] = row[a]!;
+      if (b !== undefined && Object.hasOwn(row, b)) result[b] = row[b]!;
+      if (c !== undefined && Object.hasOwn(row, c)) result[c] = row[c]!;
+      return result;
+    }
     for (const key of this.#names) {
       if (!Object.hasOwn(row, key)) continue;
       if (key === '__proto__') {

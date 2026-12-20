@@ -59,6 +59,19 @@ test('picks at root and under literal names, including empty and special keys', 
   expect(collect('{"a":{"x":1,"y":2}}', ['a', pick('y')])).toStrictEqual([[{ y: 2 }, 'a']]);
 });
 
+test('small picks distinguish empty, missing and inherited keys in each position', () => {
+  const rows = ['{"x":false,"":0}', '{"":null,"constructor":2}', '{"x":1,"constructor":3}', '{}'];
+  const json = '[' + Array(100).fill(rows.join(',')).join(',') + ']';
+  const fields = pick('x', '', 'constructor', 'x');
+  const expected = (JSON.parse(json) as JsonValue[]).map((row, i) => [row, String(i)]);
+  for (const size of [3, 65536]) expect(collect(json, [EACH, fields], size)).toStrictEqual(expected);
+
+  const special = '{"__proto__":{"a":1},"hidden":3}';
+  const result = collect(special, [pick('__proto__', 'missing')])[0]![0];
+  expect(result).toStrictEqual(JSON.parse('{"__proto__":{"a":1}}'));
+  expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
+});
+
 test('handles escaped duplicates, nested matches and split UTF-8 identically in native and incremental paths', () => {
   const row = String.raw`{"x":0,"y":[{"x":3}],"\u0078":"🍓","ignored":{"x":4},"y":[false]}`;
   const rows = Array(1200).fill(row);
