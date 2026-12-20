@@ -135,3 +135,56 @@ a match, especially where some records omit a field.
 pnpm run bench:streams 65536 9
 pnpm run bench:streams 1024 5
 ```
+
+## v24 combining ready input chunks, 20 December 2026
+
+Small chunks leave fewer complete array elements for each call to
+`JSON.parse`. With `{ coalesce: true }`, the stream adapters deliver the
+first result as usual, then combine up to 128 immediately available chunks
+in a reusable 64 KiB buffer. If the next read is still pending after one
+microtask, the adapter saves that read and parses the current window.
+
+We compared all four stream modes in fresh Node v24.22.3 arm64 processes
+on a busy machine. The table shows **off / on** for values-only batches
+with 1 KiB chunks available on demand. Times are medians of seven runs.
+Peak process RSS includes Node and the input buffer, measured during the
+first untimed pass as in v22.
+
+| Selection          |      Batches |     Median ms | Speedup |      First ms |  Peak RSS MiB |
+| ------------------ | -----------: | ------------: | ------: | ------------: | ------------: |
+| string-heavy rows  | 10,302 / 502 | 99.19 / 51.94 |   1.91× | 0.110 / 0.102 | 107.0 / 115.8 |
+| string-heavy actor | 10,276 / 502 | 75.72 / 64.92 |   1.17× | 0.111 / 0.120 | 104.0 / 111.4 |
+| number-heavy rows  |   3,749 / 60 |   8.50 / 5.89 |   1.44× | 0.090 / 0.072 |   74.0 / 69.6 |
+| deeply-nested rows |   1,071 / 18 |   6.27 / 4.53 |   1.38× | 0.076 / 0.068 |   72.1 / 66.7 |
+| non-ascii rows     |   2,554 / 41 |   5.74 / 3.48 |   1.65× | 0.081 / 0.067 |   72.8 / 68.9 |
+
+Whole string-heavy records reached 631 MB/s, up from 331 MB/s. Peak RSS
+rose by 8.8 MiB for that workload. First-result differences were small
+enough to treat as noise. In a separate streaming check, the values-only
+batch adapter consumed 262,144 generated records (268 MB) with a 16 MiB
+V8 old-space limit. That limit covers only part of process memory.
+
+### How much does the source matter?
+
+We repeated the whole-record comparison for five timed runs per case.
+`--burst N` schedules each group of N chunks with Node's `setImmediate`
+to simulate gaps between groups. These are in-memory streams, so the
+timings include event loop scheduling and exclude network transfer.
+
+| Chunk size | Source             | Batches off / on | Median ms off / on |
+| ---------- | ------------------ | ---------------: | -----------------: |
+| 1 KiB      | 1 chunk per turn   |  10,302 / 10,302 |    534.72 / 544.67 |
+| 1 KiB      | 8 chunks per turn  |   10,302 / 3,037 |    161.97 / 141.09 |
+| 1 KiB      | 64 chunks per turn |     10,302 / 502 |     106.55 / 61.55 |
+| 16 KiB     | ready on demand    |      1,837 / 502 |      67.57 / 51.68 |
+| 64 KiB     | ready on demand    |        501 / 501 |      47.18 / 48.38 |
+
+Coalescing helped when small chunks arrived together. With gaps between
+every chunk, the extra read yielded no larger batches. A 64 KiB input
+already fills a window. We kept coalescing opt-in because it can raise
+peak memory and leave one source read outstanding while the consumer pauses.
+
+```sh
+pnpm run bench:streams 1024 7 --coalesce
+pnpm run bench:streams 1024 5 --coalesce --burst 8
+```

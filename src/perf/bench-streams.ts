@@ -1,6 +1,8 @@
-// Usage: pnpm run bench:streams [chunk bytes] [odd number of timed runs]
+// Usage: pnpm run bench:streams [chunk bytes] [odd number of timed runs] [--coalesce] [--burst N]
 import { spawnSync } from 'node:child_process';
 import { readSync } from 'node:fs';
+import { setImmediate } from 'node:timers/promises';
+import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import {
   EACH,
@@ -13,7 +15,15 @@ import {
   type Selector,
 } from '../index.js';
 
-const [sizeArg, runsArg, fixture, field, mode, lengthArg, countArg] = process.argv.slice(2);
+const { values: flags, positionals } = parseArgs({
+  allowPositionals: true,
+  options: { coalesce: { type: 'boolean' }, burst: { type: 'string' } },
+});
+const [sizeArg, runsArg, fixture, field, label, lengthArg, countArg] = positionals;
+const burst = Number(flags.burst ?? 1);
+if (!Number.isSafeInteger(burst) || burst < 1) throw new Error('Expected a positive burst size');
+const mode = label?.split('+')[0];
+const options = label?.endsWith('+coalesce') ? { coalesce: true } : undefined;
 const chunkSize = Number(sizeArg ?? 65536);
 const runs = Number(runsArg ?? 7);
 if (!Number.isSafeInteger(chunkSize) || chunkSize < 1 || !Number.isSafeInteger(runs) || runs < 1 || !(runs % 2))
@@ -23,13 +33,18 @@ if (!fixture) {
   // Generate fixtures and count expected matches outside the measured processes.
   const { fixtures } = await import('./lib/fixtures.js');
   console.log(`${process.version} ${process.arch}, ${chunkSize}-byte chunks, ${runs} timed runs per process`);
+  if (flags.burst) console.log(`Chunks per event loop turn: ${burst}`);
   console.log(
     'fixture\tselection\tdelivery\tmatches\tdeliveries\tmedian ms\tmin ms\tmax ms\tMB/s\tfirst ms\tstart RSS MiB\tpeak RSS MiB',
   );
+  const streams = ['events', 'values', 'batches', 'value-batches'];
+  const modes = flags.coalesce
+    ? streams.flatMap((name) => [name, name + '+coalesce'])
+    : ['callback', 'value-callback', ...streams];
   for (const { name, bytes, json } of fixtures) {
     const count = JSON.parse(json).length;
     for (const selection of name === 'string-heavy' ? ['rows', 'actor'] : ['rows']) {
-      for (const delivery of ['callback', 'value-callback', 'events', 'values', 'batches', 'value-batches']) {
+      for (const delivery of modes) {
         const child = spawnSync(
           process.execPath,
           [
@@ -42,6 +57,7 @@ if (!fixture) {
             delivery,
             String(bytes.length),
             String(count),
+            ...(flags.burst ? ['--burst', flags.burst] : []),
           ],
           { input: bytes, stdio: ['pipe', 'inherit', 'inherit'] },
         );
@@ -64,12 +80,18 @@ if (!fixture) {
 
 function response(bytes: Uint8Array): Promise<Response> {
   let offset = 0;
+  function enqueue(controller: ReadableStreamDefaultController<Uint8Array>) {
+    for (let i = 0; i < burst && offset < bytes.length; i++) {
+      controller.enqueue(bytes.subarray(offset, offset + chunkSize));
+      offset += chunkSize;
+    }
+    if (offset >= bytes.length) controller.close();
+  }
   const body = new ReadableStream<Uint8Array>(
     {
       pull(controller) {
-        controller.enqueue(bytes.subarray(offset, offset + chunkSize));
-        offset += chunkSize;
-        if (offset >= bytes.length) controller.close();
+        if (flags.burst) return setImmediate().then(() => enqueue(controller));
+        return enqueue(controller);
       },
     },
     { highWaterMark: 0 },
@@ -92,7 +114,7 @@ async function run(bytes: Uint8Array, selector: Selector) {
     deliveries = matches;
   } else if (mode === 'batches' || mode === 'value-batches') {
     const fetchBatches = mode === 'batches' ? batchesFromFetch : valueBatchesFromFetch;
-    const batches = await fetchBatches(response(bytes), selector);
+    const batches = await fetchBatches(response(bytes), selector, options);
     for await (const batch of batches) {
       deliveries++;
       for (const _event of batch) {
@@ -101,7 +123,7 @@ async function run(bytes: Uint8Array, selector: Selector) {
     }
   } else {
     const fetchItems = mode === 'events' ? fromFetch : valuesFromFetch;
-    const events = await fetchItems(response(bytes), selector);
+    const events = await fetchItems(response(bytes), selector, options);
     for await (const _event of events) {
       if (++matches === 1) first = performance.now() - start;
       deliveries++;
@@ -138,7 +160,7 @@ async function measure(bytes: Uint8Array) {
     [
       fixture,
       field,
-      mode,
+      label,
       matches,
       deliveries,
       ms.toFixed(2),

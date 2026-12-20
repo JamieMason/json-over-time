@@ -68,12 +68,38 @@ for await (const batch of batches) {
 }
 ```
 
-The parser delivers completed matches after each input chunk or 64 KiB
+By default the parser delivers completed matches after each input chunk or 64 KiB
 window, whichever ends first. It never waits for another chunk to fill a
 batch. An incomplete value carries over until it finishes. Batch sizes
 depend on the input, so avoid relying on a fixed number of events. If a
 window fails to parse, the stream rejects the read and discards that
 window's pending batch. Earlier batches may already have been consumed.
+
+## Combining small input chunks
+
+For sources that send small chunks in bursts, pass `{ coalesce: true }`
+to any fetch or stream adapter. This gives the parser more complete array
+elements to pass to `JSON.parse` together.
+
+```ts
+import { EACH, valueBatchesFromFetch } from 'json-over-time';
+
+const batches = await valueBatchesFromFetch(fetch('/events.json'), [EACH], {
+  coalesce: true,
+  maxChars: 2_000_000,
+});
+```
+
+The first delivery follows the usual rules. After that, the adapter can
+combine up to 128 ready chunks into a reusable 64 KiB buffer. If the next
+read is still pending after one microtask, it parses what it has and saves
+that read for later. A chunk larger than 32 KiB at the start of a window
+goes straight to the parser.
+
+Coalescing is off by default. It can change batch boundaries, increase
+temporary memory use and leave one source read outstanding while the
+consumer is paused. Keep it off for strict read-by-read demand or when
+chunks arrive one at a time with gaps.
 
 ## Choosing a selector
 
@@ -118,10 +144,12 @@ finishes a root number and checks for incomplete input. A parser can be
 reused after a successful `onDone()`. Discard it after an error. A later
 syntax error can occur after earlier matches have been delivered.
 
-The optional third argument to `selectJson`, `selectValues` or any stream adapter with
-a selector limits a single match to 1,048,576 UTF-16 code units of
-JSON source by default. Larger matches throw a `RangeError`. Use a deeper
-selector or increase the limit for larger records.
+The optional third argument to `selectJson`, `selectValues` or any stream
+adapter with a selector sets the match size limit. Stream adapters also
+accept an options object with `maxChars` and `coalesce`. Each match can
+contain up to 1,048,576 UTF-16 code units of JSON source by default.
+Larger matches throw a `RangeError`. Use a deeper selector or increase
+the limit for larger records.
 
 The selector scans in 64 KiB windows, using `JSON.parse` on complete values
 and on validated batches of array elements. Memory use depends on the window,
@@ -138,6 +166,8 @@ Run `pnpm run bench:streams` to compare callbacks, individual events and
 batches with and without paths. It measures stream delivery through an in-memory response,
 including iteration, first-result latency and process peak RSS. To vary
 chunk size and timed runs, use `pnpm run bench:streams 16384 15`.
+Compare coalescing on and off with `pnpm run bench:streams 1024 7 --coalesce`.
+Add `--burst 8` to deliver eight chunks per event loop turn.
 
 Run `pnpm run bench:select` for the selection benchmarks. To change chunk
 size and the number of timed runs, use e.g. `pnpm run bench:select 16384 15`.
