@@ -8,7 +8,9 @@ export interface JsonParser {
 export type JsonListener = (value: JsonValue, path: string) => void;
 export type ValueListener = (value: JsonValue) => void;
 
-type Listener = { paths: true; emit: JsonListener } | { paths: false; emit: ValueListener };
+type Listener =
+  | { paths: true; emit: JsonListener }
+  | { paths: false; emit: ValueListener; emitBatch?: (items: JsonValue[]) => void };
 
 /** Match every array element. Strings always denote literal object keys. */
 export const EACH = Symbol('each');
@@ -67,7 +69,8 @@ export function selectValues(selector: Selector, emit: ValueListener, maxChars?:
   return createParser(selector, { paths: false, emit }, maxChars);
 }
 
-function createParser(selector: Selector, listener: Listener, maxChars = 1024 * 1024): JsonParser {
+/** @internal The stream adapter can take ownership of a validated native batch. */
+export function createParser(selector: Selector, listener: Listener, maxChars = 1024 * 1024): JsonParser {
   if (!Array.isArray(selector)) throw new TypeError('Expected an array of property names or EACH');
   for (const segment of selector) {
     if (typeof segment !== 'string' && segment !== EACH) throw new TypeError('Expected a property name or EACH');
@@ -307,7 +310,8 @@ class SliceParser {
     if (!listener.paths) {
       frame.index += values.length;
       if (key === undefined) {
-        for (const row of values) listener.emit(row);
+        if (listener.emitBatch) listener.emitBatch(values);
+        else for (const row of values) listener.emit(row);
       } else {
         for (const row of values) if (hasKey(row, key)) listener.emit(row[key]!);
       }

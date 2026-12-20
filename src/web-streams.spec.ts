@@ -1,5 +1,17 @@
 import { expect, test } from 'vitest';
-import { EACH, batchesFromFetch, batchesFromStream, fromFetch, fromStream, type JsonEvent } from './index.js';
+import {
+  EACH,
+  batchesFromFetch,
+  batchesFromStream,
+  fromFetch,
+  fromStream,
+  valuesFromFetch,
+  valuesFromStream,
+  valueBatchesFromFetch,
+  valueBatchesFromStream,
+  type JsonEvent,
+  type JsonValue,
+} from './index.js';
 
 const encode = (text: string) => new TextEncoder().encode(text);
 
@@ -230,4 +242,107 @@ test('a batch reader reports incomplete input at EOF even after earlier results'
   ]);
   await expect(reader.read()).rejects.toThrow(SyntaxError);
   expect(source.locked).toBe(false);
+});
+
+test('valuesFromFetch returns raw matches, including nulls, arrays and repeated keys', async () => {
+  const response = new Response('[{"a":null,"a":[1,2]}, {}, {"a":false},{"a":-0},{"a":{"b":3}}]');
+  const values: JsonValue[] = [];
+  for await (const value of await valuesFromFetch(Promise.resolve(response), [EACH, 'a'])) values.push(value);
+  expect(values).toStrictEqual([null, [1, 2], false, -0, { b: 3 }]);
+  expect(response.body?.locked).toBe(false);
+  await expect(valuesFromFetch(Promise.resolve(new Response(null)), [EACH])).rejects.toThrow(/no body/);
+});
+
+test('native value batches preserve the first match, nested arrays and window tails', async () => {
+  const rows = Array.from({ length: 12000 }, (_, i) => [i, [i, '🍇']]);
+  const response = new Response(JSON.stringify({ rows }));
+  const batches: JsonValue[][] = [];
+  for await (const batch of await valueBatchesFromFetch(Promise.resolve(response), ['rows', EACH])) {
+    expect(batch.length).toBeGreaterThan(0);
+    batches.push(batch);
+  }
+  expect(batches.length).toBeGreaterThan(1);
+  expect(batches.flat()).toStrictEqual(rows);
+  expect(response.body?.locked).toBe(false);
+});
+
+test('value batches preserve order when a match finishes before a native batch', async () => {
+  const middle = Array(512).fill('1,-0,null').join(',');
+  const source = new ReadableStream<Uint8Array>({
+    start(c) {
+      for (const part of ['["a', 'b",' + middle + ',["c', 'd"]]']) c.enqueue(encode(part));
+      c.close();
+    },
+  });
+  const reader = valueBatchesFromStream(source, [EACH]).getReader();
+  const first = (await reader.read()).value!;
+  expect(first).toStrictEqual(JSON.parse('["ab",' + middle + ']'));
+  first.length = 0;
+  expect((await reader.read()).value).toStrictEqual([['cd']]);
+  expect((await reader.read()).done).toBe(true);
+});
+
+test('value batches project properties without filling gaps or losing duplicates', async () => {
+  const row = '{"x":1,"x":2}';
+  const large = Array.from({ length: 500 }, (_, i) => (i % 2 ? { x: [i] } : {}));
+  const prefix = JSON.stringify(large).slice(0, -1);
+  const stream = valueBatchesFromStream(new Response(prefix + ',' + row + ',{"x":null}]').body!, [EACH, 'x']);
+  const values: JsonValue[] = [];
+  for await (const batch of stream) values.push(...batch);
+  expect(values).toStrictEqual([...large.flatMap((r) => (r.x ? [r.x] : [])), 1, 2, null]);
+});
+
+test('value batches respect demand, skip empty chunks and forward cancellation', async () => {
+  let reads = 0;
+  let reason;
+  const source = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        controller.enqueue(encode(['[{},', '{"x":"a"},{"x":null},', '{"x":3}]'][reads++]!));
+      },
+      cancel(r) {
+        reason = r;
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  const reader = valueBatchesFromStream(source, [EACH, 'x']).getReader();
+  expect(reads).toBe(0);
+  expect((await reader.read()).value).toStrictEqual(['a', null]);
+  expect(reads).toBe(2);
+  await reader.cancel('stop');
+  expect(reason).toBe('stop');
+  expect(source.locked).toBe(false);
+});
+
+test('valuesFromStream cancels the source when iteration stops', async () => {
+  let cancelled = false;
+  const source = new ReadableStream<Uint8Array>({
+    start(c) {
+      c.enqueue(encode('[null,1,'));
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  for await (const value of valuesFromStream(source, [EACH])) {
+    expect(value).toBeNull();
+    break;
+  }
+  expect(cancelled).toBe(true);
+  expect(source.locked).toBe(false);
+});
+
+test('both value stream modes validate limits, malformed input and root numbers at EOF', async () => {
+  for (const read of [valuesFromStream, valueBatchesFromStream]) {
+    const input = new Response('[12345]').body!;
+    await expect(read(input, [EACH], 4).getReader().read()).rejects.toThrow(RangeError);
+    expect(input.locked).toBe(false);
+    const incomplete = new Response('{"a":').body!;
+    await expect(read(incomplete, ['a']).getReader().read()).rejects.toThrow(SyntaxError);
+    expect(incomplete.locked).toBe(false);
+    const reader = read(new Response('-1e2').body!, []).getReader();
+    expect((await reader.read()).value).toStrictEqual(read === valuesFromStream ? -100 : [-100]);
+    expect((await reader.read()).done).toBe(true);
+  }
 });

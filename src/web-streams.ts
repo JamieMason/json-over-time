@@ -1,6 +1,6 @@
 import type { JsonValue } from 'type-fest';
 import { jsonOverTimeV19 } from './attempts/v19-value-intern-arena.js';
-import { selectJson, WINDOW_BYTES, type JsonParser, type Selector } from './select.js';
+import { createParser, selectJson, selectValues, WINDOW_BYTES, type JsonParser, type Selector } from './select.js';
 
 export type JsonEvent = [value: JsonValue, path: string];
 
@@ -25,19 +25,67 @@ export async function batchesFromFetch(
   return batchesFromStream(body(await fetchPromise), selector, maxChars);
 }
 
+export async function valuesFromFetch(
+  fetchPromise: Promise<Response>,
+  selector: Selector,
+  maxChars?: number,
+): Promise<ReadableStream<JsonValue>> {
+  return valuesFromStream(body(await fetchPromise), selector, maxChars);
+}
+
+export async function valueBatchesFromFetch(
+  fetchPromise: Promise<Response>,
+  selector: Selector,
+  maxChars?: number,
+): Promise<ReadableStream<JsonValue[]>> {
+  return valueBatchesFromStream(body(await fetchPromise), selector, maxChars);
+}
+
 export function fromStream(
   source: ReadableStream<Uint8Array>,
   selector?: Selector,
   maxChars?: number,
 ): ReadableStream<JsonEvent> {
+  return readItems(source, (push) => {
+    const emit = (value: JsonValue, path: string) => push([value, path]);
+    return selector === undefined ? jsonOverTimeV19(emit) : selectJson(selector, emit, maxChars);
+  });
+}
+
+export function valuesFromStream(
+  source: ReadableStream<Uint8Array>,
+  selector: Selector,
+  maxChars?: number,
+): ReadableStream<JsonValue> {
+  return readItems(source, (push) => selectValues(selector, push, maxChars));
+}
+
+export function batchesFromStream(
+  source: ReadableStream<Uint8Array>,
+  selector: Selector,
+  maxChars?: number,
+): ReadableStream<JsonEvent[]> {
+  return readBatches(source, (push) => selectJson(selector, (value, path) => push([value, path]), maxChars));
+}
+
+export function valueBatchesFromStream(
+  source: ReadableStream<Uint8Array>,
+  selector: Selector,
+  maxChars?: number,
+): ReadableStream<JsonValue[]> {
+  return readBatches(source, (emit, emitBatch) => createParser(selector, { paths: false, emit, emitBatch }, maxChars));
+}
+
+type CreateParser<T> = (push: (item: T) => void) => JsonParser;
+
+function readItems<T>(source: ReadableStream<Uint8Array>, create: CreateParser<T>): ReadableStream<T> {
   return readWindows(source, (output) => {
     let emitted = false;
-    const emit = (value: JsonValue, path: string) => {
-      emitted = true;
-      output.enqueue([value, path]);
-    };
     return {
-      parser: selector === undefined ? jsonOverTimeV19(emit) : selectJson(selector, emit, maxChars),
+      parser: create((item) => {
+        emitted = true;
+        output.enqueue(item);
+      }),
       flush() {
         const delivered = emitted;
         emitted = false;
@@ -48,20 +96,22 @@ export function fromStream(
 }
 
 /** Deliver one nonempty array per input window, without waiting for another read. */
-export function batchesFromStream(
+function readBatches<T>(
   source: ReadableStream<Uint8Array>,
-  selector: Selector,
-  maxChars?: number,
-): ReadableStream<JsonEvent[]> {
+  create: (push: (item: T) => void, pushBatch: (items: T[]) => void) => JsonParser,
+): ReadableStream<T[]> {
   return readWindows(source, (output) => {
-    let batch: JsonEvent[] = [];
+    let batch: T[] = [];
     return {
-      parser: selectJson(
-        selector,
-        (value, path) => {
-          batch.push([value, path]);
+      parser: create(
+        (item) => {
+          batch.push(item);
         },
-        maxChars,
+        (items) => {
+          // A value spanning two windows can finish before this native batch.
+          // Keep that prefix, and never flatten an individual array-valued match.
+          batch = batch.length ? batch.concat(items) : items;
+        },
       ),
       flush() {
         if (!batch.length) return false;

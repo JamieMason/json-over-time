@@ -9,5 +9,15 @@ export {
   type JsonParser,
   type Selector,
 } from './select.js';
-export { batchesFromFetch, batchesFromStream, fromFetch, fromStream, type JsonEvent } from './web-streams.js';
+export {
+  batchesFromFetch,
+  batchesFromStream,
+  fromFetch,
+  fromStream,
+  valuesFromFetch,
+  valuesFromStream,
+  valueBatchesFromFetch,
+  valueBatchesFromStream,
+  type JsonEvent,
+} from './web-streams.js';
 export type { JsonValue } from 'type-fest';

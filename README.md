@@ -17,6 +17,39 @@ if you already have the bytes. Both adapters read on demand. Cancelling the
 output stream cancels the source. They can queue the events from one 64 KiB
 window and hold the current input chunk while the consumer catches up.
 
+## Values without paths
+
+When you only need the data, use the values-only APIs. They skip building
+path strings and `[value, path]` pairs. All require a selector. The same
+selection rules, size limit and error handling apply.
+
+| Delivery                         | With paths          | Values only              |
+| -------------------------------- | ------------------- | ------------------------ |
+| Synchronous callback             | `selectJson`        | `selectValues`           |
+| Response, one match at a time    | `fromFetch`         | `valuesFromFetch`        |
+| Byte stream, one match at a time | `fromStream`        | `valuesFromStream`       |
+| Batches from a response          | `batchesFromFetch`  | `valueBatchesFromFetch`  |
+| Batches from a byte stream       | `batchesFromStream` | `valueBatchesFromStream` |
+
+For example, to process a large array of numbers in batches, iterate over
+the values directly.
+
+```ts
+import { EACH, valueBatchesFromFetch } from 'json-over-time';
+
+const batches = await valueBatchesFromFetch(fetch('/readings.json'), [EACH]);
+let total = 0;
+for await (const batch of batches) {
+  for (const reading of batch) {
+    if (typeof reading === 'number') total += reading;
+  }
+}
+```
+
+Each match remains one value, including `null` and nested arrays.
+`selectValues(selector, listener)` calls the listener with exactly one
+argument. `selectJson` always supplies the path, regardless of listener arity.
+
 ## Receiving batches
 
 When each chunk contains many matches, use `batchesFromFetch` or
@@ -85,7 +118,7 @@ finishes a root number and checks for incomplete input. A parser can be
 reused after a successful `onDone()`. Discard it after an error. A later
 syntax error can occur after earlier matches have been delivered.
 
-The optional third argument to `selectJson` or any stream adapter with
+The optional third argument to `selectJson`, `selectValues` or any stream adapter with
 a selector limits a single match to 1,048,576 UTF-16 code units of
 JSON source by default. Larger matches throw a `RangeError`. Use a deeper
 selector or increase the limit for larger records.
@@ -102,7 +135,7 @@ Use an explicit selector for bounded streaming and strict end-of-input checks.
 ## Benchmarks
 
 Run `pnpm run bench:streams` to compare callbacks, individual events and
-batches. It measures end-to-end delivery through an in-memory response,
+batches with and without paths. It measures stream delivery through an in-memory response,
 including iteration, first-result latency and process peak RSS. To vary
 chunk size and timed runs, use `pnpm run bench:streams 16384 15`.
 
