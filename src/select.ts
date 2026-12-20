@@ -89,7 +89,7 @@ class SliceParser {
   private remaining = 0;
   private keyword = '';
   private open = 0;
-  private readonly projectKey: string | undefined;
+  private readonly projection?: { key: string; pattern: RegExp };
   private readonly batchDepth: number;
   private ambiguous = false;
   private isKey = false;
@@ -113,9 +113,11 @@ class SliceParser {
     // checked separately in each batch.
     const key = selector.at(-1);
     if (selector.at(-2) === EACH && typeof key === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(key)) {
-      this.projectKey = key;
+      // Only dot is special in a regexp within the allowed alphabet.
+      // Require the colon so a string value equal to the key doesn't count.
+      this.projection = { key, pattern: new RegExp('"' + key.replaceAll('.', '\\.') + '"\\s*:', 'g') };
     }
-    this.batchDepth = key === EACH ? selector.length : this.projectKey === undefined ? 0 : selector.length - 1;
+    this.batchDepth = key === EACH ? selector.length : this.projection === undefined ? 0 : selector.length - 1;
   }
 
   onChunk(bytes: Uint8Array): void {
@@ -138,7 +140,6 @@ class SliceParser {
     // One speculative parse per window keeps work linear on irregular input.
     let canBatch = this.batchDepth > 0 && !this.ambiguous && text.length >= 512;
     while (i < text.length) {
-      const c = text[i]!;
       if (this.token === Token.String) {
         // No substring allocation for skipped strings.
         let end = i;
@@ -160,6 +161,7 @@ class SliceParser {
         } else throw new SyntaxError('Unescaped control character');
         continue;
       }
+      const c = text[i]!;
       if (this.token === Token.Escape) {
         if (c === 'u') {
           this.remaining = 4;
@@ -199,7 +201,10 @@ class SliceParser {
         continue;
       }
       if (c === ' ' || c === '\n' || c === '\r' || c === '\t') {
-        i++;
+        // Consume indentation without dispatching each space separately.
+        do {
+          i++;
+        } while (i < text.length && text.charCodeAt(i) === 32);
         continue;
       }
       switch (this.expect) {
@@ -290,7 +295,7 @@ class SliceParser {
     const sep = ',' + text.slice(before, after);
     const end = text.lastIndexOf(sep);
     if (end - start < 256) return start;
-    const key = this.projectKey;
+    const key = this.projection?.key;
     const raw = text.slice(start, end);
     if (key !== undefined && raw.includes('\\u')) return start;
     let values: JsonValue[];
@@ -302,7 +307,7 @@ class SliceParser {
     }
     // No callbacks inside the try block. A listener's SyntaxError must
     // propagate without replaying any values.
-    if (key !== undefined && !hasUnambiguousKeys(raw, values, key)) {
+    if (this.projection && !hasUnambiguousKeys(raw, values, this.projection.key, this.projection.pattern)) {
       this.ambiguous = true;
       return start;
     }
@@ -448,14 +453,12 @@ function hasKey(value: JsonValue, key: string): value is JsonObject {
 }
 
 // JSON.parse collapses duplicate object keys. With escaped spellings ruled
-// out, each directly matched property accounts for one quoted occurrence.
-// Any extra (even a string value or nested key) sends us back to scanning
-// before a single result is emitted.
-function hasUnambiguousKeys(raw: string, values: JsonValue[], key: string): boolean {
+// out, each directly matched property accounts for one key and colon.
+// Any extra occurrence (including a nested key) sends us back to scanning
+// before a single result is emitted. The failed test resets lastIndex.
+function hasUnambiguousKeys(raw: string, values: JsonValue[], key: string, pattern: RegExp): boolean {
   let count = 0;
-  for (let pos = raw.indexOf(key, 1); pos !== -1; pos = raw.indexOf(key, pos + 1)) {
-    if (raw.charCodeAt(pos - 1) === QUOTE && raw.charCodeAt(pos + key.length) === QUOTE) count++;
-  }
+  while (pattern.test(raw)) count++;
   for (const row of values) if (hasKey(row, key)) count--;
   return count === 0;
 }

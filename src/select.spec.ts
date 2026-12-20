@@ -190,6 +190,27 @@ describe.each([
     }
   });
 
+  test('counts literal keys across batches with mixed whitespace and repeated names', () => {
+    const key = 'a.b';
+    const row = '{"aXb":1,"a.b" \r\n\t : "a.b","note":"a.b"}';
+    const duplicate = '{"a.b"\t:2,"a.b"\n   :3}';
+    const rows = Array<string>(5000).fill(row);
+    rows[4000] = duplicate;
+    const json = '[' + rows.join(',') + ']';
+    const expected = rows.flatMap((_, i) => (i === 4000 ? [2, 3] : [key]).map((v) => [v, i + '.a.b']));
+    for (const size of [4096, 65536]) {
+      expect(collect(json, [EACH, key], size)).toStrictEqual(expected);
+    }
+  });
+
+  test('skips only valid indentation outside strings, including across windows', () => {
+    const spaces = ' '.repeat(65536);
+    expect(collect('[\n' + spaces + '{"x":"   "}]', [EACH, 'x'], 65536)).toEqual([['   ', '0.x']]);
+    for (const c of ['\f', '\v', '\u00a0']) {
+      expect(() => collect('[\n' + spaces + c + '1]', [EACH], 65536)).toThrow(SyntaxError);
+    }
+  });
+
   test('a false separator inside a string or a nested object cannot consume input', () => {
     const rows = Array.from({ length: 100 }, (_, i) => ({ id: i, s: '}, {', children: [{ id: i }, { id: i + 1 }] }));
     const json = JSON.stringify(rows);
