@@ -1,5 +1,5 @@
 // Run each implementation in its own process to keep JIT feedback independent.
-// Usage: pnpm run bench:select [chunk bytes] [odd number of timed runs] [--properties | --pick]
+// Usage: pnpm run bench:select [chunk bytes] [odd number of timed runs] [--properties | --pick | --utf8]
 import { deepStrictEqual } from 'node:assert';
 import { spawnSync } from 'node:child_process';
 import type { JsonObject } from 'type-fest';
@@ -12,9 +12,9 @@ import { getFixture } from './lib/fixtures.js';
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { properties: { type: 'boolean' }, pick: { type: 'boolean' } },
+  options: { properties: { type: 'boolean' }, pick: { type: 'boolean' }, utf8: { type: 'boolean' } },
 });
-if (values.pick && values.properties) throw new Error('Choose either --pick or --properties');
+if (Object.values(values).filter(Boolean).length > 1) throw new Error('Choose one of --pick, --properties or --utf8');
 const [sizeArg, runsArg, fixture, selection, implementation] = positionals;
 const chunkSize = Number(sizeArg ?? 65536);
 const runs = Number(runsArg ?? 7);
@@ -24,22 +24,7 @@ if (!Number.isSafeInteger(chunkSize) || chunkSize < 1 || !Number.isSafeInteger(r
 if (!fixture) {
   console.log(`${process.version} ${process.arch}, ${chunkSize}-byte chunks, ${runs} timed runs per process`);
   console.log('fixture\tselection\tparser\tcount\tmedian ms\tmin ms\tmax ms\tops/s\tMB/s\tfirst ms\tlive Δ MiB');
-  const cases = values.pick
-    ? { 'string-heavy': ['id+actor', 'id+actor+payload'], compact: ['id+actor', 'id+actor+payload'] }
-    : values.properties
-      ? {
-          'string-heavy': ['rows', 'actor', 'payload', 'id'],
-          'nested-once': ['payload'],
-          'short-key': ['x'],
-          'matching-value': ['x'],
-        }
-      : {
-          'string-heavy': ['rows', 'actor', 'payload'],
-          'number-heavy': ['rows'],
-          'deeply-nested': ['rows'],
-          'non-ascii': ['rows'],
-        };
-  for (const [name, fields] of Object.entries(cases)) {
+  for (const [name, fields] of Object.entries(cases())) {
     for (const field of fields) {
       const parsers = implementations(field);
       for (const parser of parsers) {
@@ -57,9 +42,28 @@ if (!fixture) {
   measure();
 }
 
+function cases(): Record<string, string[]> {
+  if (values.utf8) return { 'utf8-ascii': ['rows'], 'utf8-mixed': ['rows'], 'utf8-unicode': ['rows'] };
+  if (values.pick)
+    return { 'string-heavy': ['id+actor', 'id+actor+payload'], compact: ['id+actor', 'id+actor+payload'] };
+  if (values.properties)
+    return {
+      'string-heavy': ['rows', 'actor', 'payload', 'id'],
+      'nested-once': ['payload'],
+      'short-key': ['x'],
+      'matching-value': ['x'],
+    };
+  return {
+    'string-heavy': ['rows', 'actor', 'payload'],
+    'number-heavy': ['rows'],
+    'deeply-nested': ['rows'],
+    'non-ascii': ['rows'],
+  };
+}
+
 function implementations(field: string) {
   if (values.pick) return ['separate', 'manual', 'pick'];
-  if (values.properties) return ['current'];
+  if (values.properties || values.utf8) return ['current'];
   return field === 'rows' ? ['native', 'v19', 'v20', 'current'] : ['v19', 'v20', 'current'];
 }
 
@@ -129,7 +133,17 @@ function median(samples: number[]): number {
 
 function input(name: string) {
   let json: string;
-  if (name === 'nested-once') {
+  if (name.startsWith('utf8-')) {
+    // Both strings occupy 36 UTF-8 bytes. Keep record boundaries identical.
+    const ascii = 'abcdefghijklmnopqrstuvwxyz0123456789';
+    const unicode = '🪴日本é'.repeat(3);
+    json = JSON.stringify(
+      Array.from({ length: 4096 }, (_, id) => ({
+        id,
+        text: name === 'utf8-unicode' || (name === 'utf8-mixed' && id % 8 === 0) ? unicode : ascii,
+      })),
+    );
+  } else if (name === 'nested-once') {
     // The first row is always scanned individually. Put a nested key in
     // the second row to force a fallback in the first native batch.
     json =
@@ -186,15 +200,15 @@ function measure() {
   const timings = Array.from({ length: runs }, () => run());
   const times = timings.map((t) => t.elapsed);
   const ms = median(times);
-  if (selection?.includes('+')) {
+  const keys = selection?.includes('+') ? selection.split('+') : undefined;
+  if (keys || fixture?.startsWith('utf8-')) {
     // Keep the reference document and comparison work out of timed and heap samples.
     const rows: JsonObject[] = JSON.parse(json);
-    const keys = selection.split('+');
     let i = 0;
-    const parser = createPicker(selection, (row, path) => {
+    const parser = createParser((row, path) => {
       const source = rows[i]!;
       deepStrictEqual(path, String(i++));
-      deepStrictEqual(row, Object.fromEntries(keys.map((key) => [key, source[key]])));
+      deepStrictEqual(row, keys ? Object.fromEntries(keys.map((key) => [key, source[key]])) : source);
     });
     for (let offset = 0; offset < bytes.length; offset += chunkSize) {
       parser.onChunk(bytes.subarray(offset, offset + chunkSize));

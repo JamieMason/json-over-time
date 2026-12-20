@@ -428,3 +428,54 @@ pnpm run bench:streams 65536 9 --windows 65536
 pnpm run bench:streams 65536 9 --windows 65536 --reverse
 pnpm run bench:streams 1048576 9 --windows 262144
 ```
+
+## v29 UTF-8 decoding for short chunks, 20 December 2026
+
+For very small chunks, calling `TextDecoder` can cost more than decoding
+the bytes directly. The selector now decodes up to 10 bytes inline, or
+up to 32 when a multibyte character touches a boundary. It keeps only
+the state of an unfinished character between calls. Larger chunks still
+use the native decoder. Both paths reject malformed and truncated UTF-8,
+including in skipped fields. There is no new option or buffering delay.
+
+We measured `selectJson([EACH], listener)` on three 236,459-byte arrays
+of 4,096 records. Each text field occupies 36 bytes. The mixed case
+uses multibyte text every eighth record. Timings include making chunk
+views, parsing, path creation and callback delivery. A separate pass
+checks each value and path against the full document.
+
+Each pair is **v28 / v29** in median milliseconds for nine timed runs
+per process after three warmups, on a busy arm64 machine with Node
+v24.22.3. The reverse pass ran v29 first and went from large to small
+chunks.
+
+| Chunk  | Order   |         ASCII |         Mixed |    Multibyte |
+| ------ | ------- | ------------: | ------------: | -----------: |
+| 1 B    | Forward | 26.48 / 11.37 | 31.21 / 11.04 | 39.67 / 9.76 |
+| 1 B    | Reverse | 26.04 / 11.07 | 28.25 / 10.76 | 37.70 / 9.44 |
+| 4 B    | Forward |   8.06 / 5.01 |   9.30 / 4.71 | 15.53 / 4.77 |
+| 4 B    | Reverse |   7.84 / 4.19 |   8.99 / 4.38 | 14.72 / 4.33 |
+| 16 B   | Forward |   2.96 / 2.57 |   3.58 / 2.84 |  5.81 / 3.48 |
+| 16 B   | Reverse |   2.99 / 2.64 |   3.54 / 2.76 |  5.44 / 3.36 |
+| 32 B   | Forward |   2.06 / 1.90 |   2.44 / 2.07 |  3.55 / 3.13 |
+| 32 B   | Reverse |   2.08 / 1.86 |   2.47 / 2.00 |  3.58 / 3.09 |
+| 128 B  | Forward |   1.40 / 1.34 |   1.50 / 1.56 |  1.73 / 1.88 |
+| 128 B  | Reverse |   1.33 / 1.33 |   1.44 / 1.44 |  1.64 / 1.75 |
+| 1 KiB  | Forward |   0.70 / 0.64 |   0.77 / 0.78 |  0.88 / 0.91 |
+| 1 KiB  | Reverse |   0.67 / 0.67 |   0.70 / 0.81 |  0.86 / 0.85 |
+| 64 KiB | Forward |   0.43 / 0.43 |   0.50 / 0.51 |  0.52 / 0.50 |
+| 64 KiB | Reverse |   0.42 / 0.44 |   0.50 / 0.50 |  0.52 / 0.50 |
+
+All three inputs improved through 32 bytes in both orders. At 128 bytes
+the multibyte case slowed in both passes. A 31-run follow-up gave mixed
+results, so this case deserves another look on an idle machine.
+The larger string-heavy fixture showed little change. At 1 KiB the
+pairs were 66.52 / 65.60 and 65.98 / 65.04 ms. At 64 KiB they were
+41.67 / 41.85 and 42.74 / 43.37 ms.
+
+To repeat the three inputs with the current selector, vary the first
+argument in bytes.
+
+```sh
+pnpm run bench:select 4 9 --utf8
+```

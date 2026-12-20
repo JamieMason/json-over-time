@@ -251,6 +251,12 @@ fields, repeated names at different depths and short keys in compact JSON.
 Use `pnpm run bench:select 65536 9 --pick` to compare picking two or three
 fields with projecting whole records and joining separate selectors.
 
+Run `pnpm run bench:select 4 9 --utf8` to measure short input chunks.
+Each document contains 4,096 records at identical byte offsets. Only the
+text changes between ASCII, mixed and multibyte inputs. Timings include
+selection and callback delivery. A separate pass checks every value and
+path against `JSON.parse`.
+
 The table reports median, minimum and maximum document time, throughput,
 median time to first result and the change in live JS heap after GC just
 before the last chunk (or with the complete native result live). Heap deltas
