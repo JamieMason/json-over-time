@@ -348,6 +348,26 @@ describe('split array elements', () => {
   const prefix = '{"items":[' + '{"id":0},'.repeat(80);
   const tail = ',{"id":2}'.repeat(80) + ']}';
 
+  test('keeps fragmented input intact across batch success, fallback and parser reuse', () => {
+    const events: Event[] = [];
+    const parser = current(['items', EACH], (value, path) => events.push([value, path]));
+    const nested = Array.from({ length: 300 }, (_, id) => ({ id }));
+    for (const length of [30, 31, 32, 33, 1054, 1055, 1056, 2112]) {
+      const text = 'a'.repeat(length);
+      for (const fallback of [true, false]) {
+        events.length = 0;
+        parser.onChunk(encoder.encode(prefix + '{"id":1,"text":"'));
+        for (const c of text) parser.onChunk(encoder.encode(c));
+        // The last candidate separator is inside the nested array unless
+        // more top-level items follow it.
+        parser.onChunk(encoder.encode('","nested":' + JSON.stringify(nested) + '}' + (fallback ? ']}' : tail)));
+        parser.onDone();
+        expect(events[80]).toStrictEqual([{ id: 1, text, nested }, 'items.80']);
+        expect(events).toHaveLength(fallback ? 81 : 161);
+      }
+    }
+  });
+
   test('tracks odd and even backslashes across every byte boundary of a selected container', () => {
     const strings = Array.from({ length: 8 }, (_, i) => '\\'.repeat(i) + '"}][🍓' + '\\'.repeat(i));
     const row = { strings, after: [{ ok: true }] };

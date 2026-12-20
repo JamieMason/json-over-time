@@ -179,7 +179,8 @@ class SliceParser {
   // crossing a window boundary owns only the text scanned so far.
   private start = -1;
   private prefix = '';
-  private readonly fragments: string[] = [];
+  private pieces = 0;
+  private fragments?: string[];
   private buffered = 0;
   private path = '';
 
@@ -270,7 +271,7 @@ class SliceParser {
       const end = text.lastIndexOf(this.separator);
       if (frame.index > 1 && end > 0 && this.buffered + end <= Math.min(this.maxChars, this.windowBytes)) {
         canBatch = false;
-        const values = parseBatch(this.prefix + this.fragments.join('') + text.slice(0, end));
+        const values = parseBatch(this.prefix + (this.fragments?.join('') ?? '') + text.slice(0, end));
         if (values) {
           this.resetSpan();
           this.open = 0;
@@ -404,13 +405,22 @@ class SliceParser {
       }
     }
     if (this.start >= 0 && this.checkLength(text.length)) {
-      // Compact tiny chunks periodically. A long string delivered one byte
-      // at a time otherwise leaves a chain of one allocation per character.
-      this.buffered += text.length - this.start;
-      this.fragments.push(text.slice(this.start));
-      if (this.fragments.length === 1024) {
-        this.prefix += this.fragments.join('');
-        this.fragments.length = 0;
+      const part = text.slice(this.start);
+      this.buffered += part.length;
+      // Most spans cross only a few windows. Avoid allocating and joining
+      // an array for those, but bound the chain of concatenated strings.
+      if (++this.pieces <= 32) this.prefix += part;
+      else {
+        if (!this.fragments) {
+          this.fragments = [this.prefix];
+          this.prefix = '';
+        }
+        this.fragments.push(part);
+        // Compact blocks independently so tiny chunks stay linear.
+        if (this.fragments.length === 1024) {
+          this.prefix += this.fragments.join('');
+          this.fragments.length = 0;
+        }
       }
       this.start = 0;
     }
@@ -551,7 +561,11 @@ class SliceParser {
 
   private take(text: string, end: number): string {
     const tail = text.slice(this.start, end);
-    const raw = this.buffered ? this.prefix + this.fragments.join('') + tail : tail;
+    let raw = tail;
+    if (this.fragments) {
+      this.fragments.push(tail);
+      raw = this.prefix + this.fragments.join('');
+    } else if (this.buffered) raw = this.prefix + tail;
     this.resetSpan();
     return raw;
   }
@@ -560,7 +574,8 @@ class SliceParser {
     this.start = -1;
     if (!this.buffered) return;
     this.prefix = '';
-    this.fragments.length = 0;
+    this.pieces = 0;
+    this.fragments = undefined;
     this.buffered = 0;
   }
 
