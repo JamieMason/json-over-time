@@ -97,3 +97,41 @@ Batch delivery is opt-in and preserves the original value and path tuples.
 pnpm run bench:streams 65536 15
 pnpm run bench:streams 1024 15
 ```
+
+## v23 values-only delivery, 20 December 2026
+
+When the consumer can omit paths, `selectValues` skips index-to-string
+conversion and path assembly. The corresponding stream adapters skip
+allocating event pairs. For a validated batch of whole array elements,
+the value batch adapter can take the array directly from `JSON.parse`.
+If an earlier match finished in the same window, it combines the arrays
+in order. Selecting a property still requires checking each row.
+
+We reran all six modes with the [stream benchmark](src/perf/bench-streams.ts)
+on Node v24.22.3 arm64. Each pair below shows **with paths / values only**.
+Times are medians over nine timed runs with 64 KiB chunks. Speedups compare
+the two batch modes. First-result latency and peak process RSS also refer
+to batches, using the same measurement method as v22.
+
+| Selection          |   Callback ms | Individual ms |      Batch ms | Batch speedup |      First ms |  Peak RSS MiB |
+| ------------------ | ------------: | ------------: | ------------: | ------------: | ------------: | ------------: |
+| string-heavy rows  | 45.63 / 46.20 | 47.52 / 47.47 | 46.57 / 46.77 |         1.00× | 0.163 / 0.172 | 114.1 / 114.3 |
+| string-heavy actor | 56.41 / 57.43 | 57.37 / 57.58 | 56.59 / 57.49 |         0.98× | 0.199 / 0.240 | 106.5 / 112.1 |
+| number-heavy rows  |   6.80 / 4.81 | 16.80 / 15.89 |   8.65 / 5.26 |         1.64× | 0.210 / 0.146 |   85.1 / 68.8 |
+| deeply-nested rows |   3.49 / 3.65 |   4.21 / 3.96 |   3.79 / 3.63 |         1.04× | 0.263 / 0.270 |   65.5 / 65.3 |
+| non-ascii rows     |   2.93 / 2.73 |   5.92 / 5.37 |   4.11 / 2.80 |         1.47× | 0.141 / 0.122 |   71.1 / 66.3 |
+
+Numbers and Unicode strings saw the clearest gains. For 200,000 numbers,
+both modes delivered 59 batches. The values-only run peaked 16.3 MiB lower
+in process RSS. Whole records and actor projections showed overlapping timing
+ranges on this busy machine. Their small differences are inconclusive.
+
+With 1 KiB chunks and five timed runs, the numeric batch median dropped from
+11.63 ms to 8.46 ms, and Unicode from 6.83 ms to 6.08 ms. Whole records were
+again similar (97.15 ms and 97.46 ms). Choose paths when you need to identify
+a match, especially where some records omit a field.
+
+```sh
+pnpm run bench:streams 65536 9
+pnpm run bench:streams 1024 5
+```
