@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { readSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { EACH, fromFetch, selectJson, type Selector } from '../index.js';
+import { EACH, batchesFromFetch, fromFetch, selectJson, type Selector } from '../index.js';
 
 const [sizeArg, runsArg, fixture, field, mode, lengthArg, countArg] = process.argv.slice(2);
 const chunkSize = Number(sizeArg ?? 65536);
@@ -20,7 +20,7 @@ if (!fixture) {
   for (const { name, bytes, json } of fixtures) {
     const count = JSON.parse(json).length;
     for (const selection of name === 'string-heavy' ? ['rows', 'actor'] : ['rows']) {
-      for (const delivery of ['callback', 'events']) {
+      for (const delivery of ['callback', 'events', 'batches']) {
         const child = spawnSync(
           process.execPath,
           [
@@ -80,6 +80,14 @@ async function run(bytes: Uint8Array, selector: Selector) {
     for (let i = 0; i < bytes.length; i += chunkSize) parser.onChunk(bytes.subarray(i, i + chunkSize));
     parser.onDone();
     deliveries = matches;
+  } else if (mode === 'batches') {
+    const batches = await batchesFromFetch(response(bytes), selector);
+    for await (const batch of batches) {
+      deliveries++;
+      for (const _event of batch) {
+        if (++matches === 1) first = performance.now() - start;
+      }
+    }
   } else {
     const events = await fromFetch(response(bytes), selector);
     for await (const _event of events) {

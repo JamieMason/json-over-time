@@ -17,6 +17,31 @@ if you already have the bytes. Both adapters read on demand. Cancelling the
 output stream cancels the source. They can queue the events from one 64 KiB
 window and hold the current input chunk while the consumer catches up.
 
+## Receiving batches
+
+When each chunk contains many matches, use `batchesFromFetch` or
+`batchesFromStream` to handle several events per asynchronous read.
+Both require a selector. Each batch is a fresh, nonempty array of the same
+`[value, path]` pairs you would receive from `fromFetch` or `fromStream`.
+
+```ts
+import { EACH, batchesFromFetch } from 'json-over-time';
+
+const batches = await batchesFromFetch(fetch('/events.json'), [EACH]);
+for await (const batch of batches) {
+  for (const [event, path] of batch) {
+    console.log(path, event);
+  }
+}
+```
+
+The parser delivers completed matches after each input chunk or 64 KiB
+window, whichever ends first. It never waits for another chunk to fill a
+batch. An incomplete value carries over until it finishes. Batch sizes
+depend on the input, so avoid relying on a fixed number of events. If a
+window fails to parse, the stream rejects the read and discards that
+window's pending batch. Earlier batches may already have been consumed.
+
 ## Choosing a selector
 
 | Selector                           | What the listener receives                                                 |
@@ -60,8 +85,8 @@ finishes a root number and checks for incomplete input. A parser can be
 reused after a successful `onDone()`. Discard it after an error. A later
 syntax error can occur after earlier matches have been delivered.
 
-The optional third argument to `selectJson`, `fromFetch`, or `fromStream`
-with a selector limits a single match to 1,048,576 UTF-16 code units of
+The optional third argument to `selectJson` or any stream adapter with
+a selector limits a single match to 1,048,576 UTF-16 code units of
 JSON source by default. Larger matches throw a `RangeError`. Use a deeper
 selector or increase the limit for larger records.
 
@@ -70,11 +95,16 @@ and on validated batches of array elements. Memory use depends on the window,
 nesting depth, selector, largest match and anything your listener retains.
 
 For the original event stream, use `jsonOverTime(listener)` or omit the
-selector from either stream adapter. This mode emits descendants before
+selector from `fromFetch` or `fromStream`. This mode emits descendants before
 their parents, builds the full document and uses null-prototype objects.
 Use an explicit selector for bounded streaming and strict end-of-input checks.
 
 ## Benchmarks
+
+Run `pnpm run bench:streams` to compare callbacks, individual events and
+batches. It measures end-to-end delivery through an in-memory response,
+including iteration, first-result latency and process peak RSS. To vary
+chunk size and timed runs, use `pnpm run bench:streams 16384 15`.
 
 Run `pnpm run bench:select` for the selection benchmarks. To change chunk
 size and the number of timed runs, use e.g. `pnpm run bench:select 16384 15`.

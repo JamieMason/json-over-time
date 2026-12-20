@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { EACH, fromFetch, fromStream } from './index.js';
+import { EACH, batchesFromFetch, batchesFromStream, fromFetch, fromStream, type JsonEvent } from './index.js';
 
 const encode = (text: string) => new TextEncoder().encode(text);
 
@@ -94,5 +94,140 @@ test('can cancel while waiting for a chunk', async () => {
   const pending = reader.read();
   await reader.cancel();
   expect((await pending).done).toBe(true);
+  expect(source.locked).toBe(false);
+});
+
+test('a fetch batch contains the same selected events in source order', async () => {
+  const json = '[{"a":null,"a":-0},{},{"a":[1,2]},{"a":"🙂"}]';
+  const response = new Response(json);
+  const stream = await batchesFromFetch(Promise.resolve(response), [EACH, 'a']);
+  const batches: JsonEvent[][] = [];
+  for await (const batch of stream) batches.push(batch);
+  expect(batches).toStrictEqual([
+    [
+      [null, '0.a'],
+      [-0, '0.a'],
+      [[1, 2], '2.a'],
+      ['🙂', '3.a'],
+    ],
+  ]);
+  expect(response.body?.locked).toBe(false);
+  await expect(batchesFromFetch(Promise.resolve(new Response(null)), [EACH])).rejects.toThrow(/no body/);
+});
+
+test('batch delivery skips empty windows and completes a number at EOF', async () => {
+  const source = new ReadableStream<Uint8Array>({
+    start(c) {
+      for (const chunk of ['', '-1', '', 'e+', '2']) c.enqueue(encode(chunk));
+      c.close();
+    },
+  });
+  const reader = batchesFromStream(source, []).getReader();
+  expect((await reader.read()).value).toStrictEqual([[-100, '']]);
+  expect((await reader.read()).done).toBe(true);
+  expect(source.locked).toBe(false);
+  const empty = batchesFromStream(new Response('[{},{}]').body!, [EACH, 'missing']);
+  expect((await empty.getReader().read()).done).toBe(true);
+});
+
+test('a batch is delivered without waiting for the next source chunk', async () => {
+  let reads = 0;
+  let reason;
+  const chunks = ['["abc",1,2,"de', 'f",3,'];
+  const source = new ReadableStream<Uint8Array>(
+    {
+      pull(c) {
+        c.enqueue(encode(chunks[reads++]!));
+      },
+      cancel(r) {
+        reason = r;
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  const reader = batchesFromStream(source, [EACH]).getReader();
+  expect(reads).toBe(0);
+  const first = (await reader.read()).value;
+  expect(reads).toBe(1);
+  expect((await reader.read()).value).toStrictEqual([
+    ['def', '3'],
+    [3, '4'],
+  ]);
+  expect(first).toStrictEqual([
+    ['abc', '0'],
+    [1, '1'],
+    [2, '2'],
+  ]);
+  expect(reads).toBe(2);
+  await reader.cancel('enough');
+  expect(reason).toBe('enough');
+  expect(source.locked).toBe(false);
+});
+
+test('bounded windows of one oversized input chunk preserve every event and path', async () => {
+  const rows = Array.from({ length: 6000 }, (_, i) => ({ x: [i, '🍎'.repeat(6)] }));
+  const source = new Response(JSON.stringify(rows)).body!;
+  const batches: JsonEvent[][] = [];
+  for await (const batch of batchesFromStream(source, [EACH, 'x'])) {
+    expect(batch.length).toBeGreaterThan(0);
+    batches.push(batch);
+  }
+  expect(batches.length).toBeGreaterThan(1);
+  expect(batches.flat()).toStrictEqual(rows.map((row, i) => [row.x, i + '.x']));
+  expect(source.locked).toBe(false);
+});
+
+test('breaking out of a batch stream cancels before parsing the next window', async () => {
+  let cancelled = false;
+  const source = new ReadableStream<Uint8Array>({
+    start(c) {
+      c.enqueue(encode('[1,2,' + ' '.repeat(70000) + '!'));
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  for await (const batch of batchesFromStream(source, [EACH])) {
+    expect(batch).toEqual([
+      [1, '0'],
+      [2, '1'],
+    ]);
+    break;
+  }
+  expect(cancelled).toBe(true);
+  expect(source.locked).toBe(false);
+});
+
+test('a failing window rejects the batch and cancels the input with the same error', async () => {
+  let reason;
+  const source = new ReadableStream<Uint8Array>({
+    start(c) {
+      c.enqueue(encode('[1,2,'));
+      c.enqueue(encode('3,1234,'));
+    },
+    cancel(error) {
+      reason = error;
+    },
+  });
+  const batches = await batchesFromFetch(Promise.resolve(new Response(source)), [EACH], 3);
+  const reader = batches.getReader();
+  expect((await reader.read()).value).toEqual([
+    [1, '0'],
+    [2, '1'],
+  ]);
+  await expect(reader.read()).rejects.toThrow(RangeError);
+  expect(reason).toBeInstanceOf(RangeError);
+  await expect(reader.closed).rejects.toBe(reason);
+  expect(source.locked).toBe(false);
+});
+
+test('a batch reader reports incomplete input at EOF even after earlier results', async () => {
+  const source = new Response('[true,false,').body!;
+  const reader = batchesFromStream(source, [EACH]).getReader();
+  expect((await reader.read()).value).toEqual([
+    [true, '0'],
+    [false, '1'],
+  ]);
+  await expect(reader.read()).rejects.toThrow(SyntaxError);
   expect(source.locked).toBe(false);
 });
