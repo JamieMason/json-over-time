@@ -19,5 +19,6 @@ export {
   valueBatchesFromFetch,
   valueBatchesFromStream,
   type JsonEvent,
+  type StreamOptions,
 } from './web-streams.js';
 export type { JsonValue } from 'type-fest';
