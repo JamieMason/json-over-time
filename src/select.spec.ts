@@ -9,7 +9,11 @@ type Event = [JsonValue, string];
 
 const baseline: typeof current = (selector, emit, limit) =>
   v20(
-    selector.map((s) => (s === EACH ? v20Each : s)),
+    selector.map((s) => {
+      if (s === EACH) return v20Each;
+      if (typeof s === 'string') return s;
+      throw new TypeError('v20 does not support pick()');
+    }),
     emit,
     limit,
   );

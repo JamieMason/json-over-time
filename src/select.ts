@@ -14,7 +14,40 @@ type Listener =
 
 /** Match every array element. Strings always denote literal object keys. */
 export const EACH = Symbol('each');
-export type Selector = readonly (string | typeof EACH)[];
+type Segment = string | typeof EACH;
+export type Selector = readonly Segment[] | readonly [...Segment[], Fields];
+
+class Fields {
+  readonly maxLength: number;
+  readonly #names: Set<string>;
+
+  constructor(keys: string[]) {
+    if (!keys.length || keys.some((key) => typeof key !== 'string')) throw new TypeError('Expected property names');
+    this.#names = new Set(keys);
+    this.maxLength = keys.reduce((max, key) => Math.max(max, key.length), 0);
+    Object.freeze(this);
+  }
+
+  has(key: string): boolean {
+    return this.#names.has(key);
+  }
+
+  project(row: JsonObject): JsonObject {
+    const result: JsonObject = {};
+    for (const key of this.#names) {
+      if (!Object.hasOwn(row, key)) continue;
+      if (key === '__proto__') {
+        Object.defineProperty(result, key, { value: row[key], enumerable: true, writable: true, configurable: true });
+      } else result[key] = row[key]!;
+    }
+    return result;
+  }
+}
+
+/** Final selector segment. Emit one object containing the requested own properties. */
+export function pick(first: string, ...rest: string[]): Fields {
+  return new Fields([first, ...rest]);
+}
 
 export const WINDOW_BYTES = 64 * 1024;
 const QUOTE = 0x22;
@@ -51,7 +84,7 @@ interface Frame {
   array: boolean;
   index: number;
   matches: boolean;
-  key: string | undefined; // Only set on objects along the requested path.
+  key: string | Fields | undefined; // Only set on objects along the requested path.
   path: string;
 }
 
@@ -72,8 +105,10 @@ export function selectValues(selector: Selector, emit: ValueListener, maxChars?:
 /** @internal The stream adapter can take ownership of a validated native batch. */
 export function createParser(selector: Selector, listener: Listener, maxChars = 1024 * 1024): JsonParser {
   if (!Array.isArray(selector)) throw new TypeError('Expected an array of property names or EACH');
-  for (const segment of selector) {
-    if (typeof segment !== 'string' && segment !== EACH) throw new TypeError('Expected a property name or EACH');
+  for (let i = 0; i < selector.length; i++) {
+    const segment = selector[i];
+    if (typeof segment !== 'string' && segment !== EACH && !(i === selector.length - 1 && segment instanceof Fields))
+      throw new TypeError('Expected a property name, EACH or a final pick()');
   }
   if (typeof listener.emit !== 'function') throw new TypeError('Expected a listener');
   if (!Number.isSafeInteger(maxChars) || maxChars < 1) throw new RangeError('Invalid maxChars');
@@ -90,6 +125,9 @@ class SliceParser {
   private keyword = '';
   private open = 0;
   private readonly projection?: { key: string; pattern: RegExp };
+  private readonly fields?: Fields;
+  private picked?: JsonObject;
+  private field = '';
   private readonly batchDepth: number;
   private retryDelay = 0;
   private skipWindows = 0;
@@ -105,20 +143,22 @@ class SliceParser {
   private path = '';
 
   constructor(
-    private readonly selector: Selector,
+    private readonly selector: readonly (Segment | Fields)[],
     private readonly listener: Listener,
     private readonly maxChars: number,
   ) {
-    // Batch whole array elements or one literal property per element.
+    // Batch whole array elements, picked objects or one literal property per element.
     // Exclude keys with alternate JSON spellings. Unicode escapes are
     // checked separately in each batch.
     const key = selector.at(-1);
+    if (key instanceof Fields) this.fields = key;
     if (selector.at(-2) === EACH && typeof key === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(key)) {
       // Only dot is special in a regexp within the allowed alphabet.
       // Require the colon so a string value equal to the key doesn't count.
       this.projection = { key, pattern: new RegExp('"' + key.replaceAll('.', '\\.') + '"\\s*:', 'g') };
     }
-    this.batchDepth = key === EACH ? selector.length : this.projection === undefined ? 0 : selector.length - 1;
+    const projectRows = this.projection || (this.fields && selector.at(-2) === EACH);
+    this.batchDepth = key === EACH ? selector.length : projectRows ? selector.length - 1 : 0;
   }
 
   onChunk(bytes: Uint8Array): void {
@@ -321,6 +361,24 @@ class SliceParser {
     }
     this.retryDelay = 0;
     const listener = this.listener;
+    if (this.fields) {
+      // A pick represents the finished object, so JSON.parse's last-key-wins
+      // behavior is correct even for duplicate and escaped property names.
+      let count = 0;
+      for (const row of values) {
+        const index = frame.index++;
+        if (!isObject(row)) continue;
+        const result = this.fields.project(row);
+        if (listener.paths) listener.emit(result, frame.path ? frame.path + '.' + index : String(index));
+        else if (listener.emitBatch) values[count++] = result;
+        else listener.emit(result);
+      }
+      if (count && !listener.paths && listener.emitBatch) {
+        values.length = count;
+        listener.emitBatch(values);
+      }
+      return end;
+    }
     if (!listener.paths) {
       frame.index += values.length;
       if (key === undefined) {
@@ -345,8 +403,8 @@ class SliceParser {
     const matches = !parent || parent.matches;
     let path = '';
     if (matches && parent) {
-      if (this.listener.paths) {
-        const key = parent.key ?? String(parent.index);
+      if (this.listener.paths && !this.picked) {
+        const key = typeof parent.key === 'string' ? parent.key : String(parent.index);
         path = parent.path ? parent.path + '.' + key : key;
       }
       // The batch scanner also uses the index to recognize the first element.
@@ -367,7 +425,8 @@ class SliceParser {
       frame.array = c === '[';
       frame.index = 0;
       frame.matches = frame.array && segment === EACH;
-      frame.key = !frame.array && typeof segment === 'string' ? segment : undefined;
+      frame.key = !frame.array && segment !== EACH ? segment : undefined;
+      if (frame.key instanceof Fields) this.picked = Object.create(null);
       frame.path = path;
       this.depth++;
       this.expect = frame.array ? Expect.FirstElement : Expect.FirstKey;
@@ -389,7 +448,8 @@ class SliceParser {
     const key = this.isKey ? this.frames[this.depth - 1]!.key : undefined;
     if (key !== undefined) {
       // Each UTF-16 code unit costs at most six characters as a Unicode escape.
-      if (length > key.length * 6 + 2) {
+      const max = typeof key === 'string' ? key.length : key.maxLength;
+      if (length > max * 6 + 2) {
         this.resetSpan();
         return false;
       }
@@ -417,7 +477,12 @@ class SliceParser {
     frame.matches = false;
     if (frame.key !== undefined && this.start >= 0 && this.checkLength(end)) {
       const key = this.take(text, end);
-      frame.matches = (this.escaped ? JSON.parse(key) : key.slice(1, -1)) === frame.key;
+      const name: string = this.escaped ? JSON.parse(key) : key.slice(1, -1);
+      if (typeof frame.key === 'string') frame.matches = name === frame.key;
+      else if (frame.key.has(name)) {
+        frame.matches = true;
+        this.field = name;
+      }
     }
     this.isKey = false;
     this.expect = Expect.Colon;
@@ -428,8 +493,16 @@ class SliceParser {
     if (this.start >= 0) {
       this.checkLength(end);
       const value: JsonValue = JSON.parse(this.take(text, end));
-      if (this.listener.paths) this.listener.emit(value, this.path);
+      if (this.picked) {
+        this.picked[this.field] = value;
+        this.field = '';
+      } else if (this.listener.paths) this.listener.emit(value, this.path);
       else this.listener.emit(value);
+    } else if (this.picked && this.depth === this.selector.length - 1) {
+      const result = this.fields!.project(this.picked);
+      this.picked = undefined;
+      if (this.listener.paths) this.listener.emit(result, this.frames[this.depth]!.path);
+      else this.listener.emit(result);
     }
   }
 
@@ -457,8 +530,12 @@ class SliceParser {
   }
 }
 
+function isObject(value: JsonValue): value is JsonObject {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 function hasKey(value: JsonValue, key: string): value is JsonObject {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) && Object.hasOwn(value, key);
+  return isObject(value) && Object.hasOwn(value, key);
 }
 
 // JSON.parse collapses duplicate object keys. With escaped spellings ruled
