@@ -57,8 +57,8 @@ const SHARED_DECODER = new TextDecoder('utf-8', { fatal: true });
 // Multiplying or dividing by these is bit-exact; outside this range
 // decodeNumber falls back to Number(string) for correctness.
 const POW10: readonly number[] = [
-  1, 10, 100, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10,
-  1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+  1, 10, 100, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21,
+  1e22,
 ];
 
 // Longest token asciiToString builds with an explicit fromCharCode arg list.
@@ -320,31 +320,303 @@ export class JsonOverTimeV17 {
   private asciiToString(len: number): string {
     const b = this.numBuf;
     switch (len) {
-      case 1: return String.fromCharCode(b[0]!);
-      case 2: return String.fromCharCode(b[0]!, b[1]!);
-      case 3: return String.fromCharCode(b[0]!, b[1]!, b[2]!);
-      case 4: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!);
-      case 5: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!);
-      case 6: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!);
-      case 7: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!, b[6]!);
-      case 8: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!, b[6]!, b[7]!);
-      case 9: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!, b[6]!, b[7]!, b[8]!);
-      case 10: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!, b[6]!, b[7]!, b[8]!, b[9]!);
-      case 11: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!, b[6]!, b[7]!, b[8]!, b[9]!, b[10]!);
-      case 12: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!, b[6]!, b[7]!, b[8]!, b[9]!, b[10]!, b[11]!);
-      case 13: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!, b[6]!, b[7]!, b[8]!, b[9]!, b[10]!, b[11]!, b[12]!);
-      case 14: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!, b[6]!, b[7]!, b[8]!, b[9]!, b[10]!, b[11]!, b[12]!, b[13]!);
-      case 15: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!, b[6]!, b[7]!, b[8]!, b[9]!, b[10]!, b[11]!, b[12]!, b[13]!, b[14]!);
-      case 16: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!, b[6]!, b[7]!, b[8]!, b[9]!, b[10]!, b[11]!, b[12]!, b[13]!, b[14]!, b[15]!);
-      case 17: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!, b[6]!, b[7]!, b[8]!, b[9]!, b[10]!, b[11]!, b[12]!, b[13]!, b[14]!, b[15]!, b[16]!);
-      case 18: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!, b[6]!, b[7]!, b[8]!, b[9]!, b[10]!, b[11]!, b[12]!, b[13]!, b[14]!, b[15]!, b[16]!, b[17]!);
-      case 19: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!, b[6]!, b[7]!, b[8]!, b[9]!, b[10]!, b[11]!, b[12]!, b[13]!, b[14]!, b[15]!, b[16]!, b[17]!, b[18]!);
-      case 20: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!, b[6]!, b[7]!, b[8]!, b[9]!, b[10]!, b[11]!, b[12]!, b[13]!, b[14]!, b[15]!, b[16]!, b[17]!, b[18]!, b[19]!);
-      case 21: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!, b[6]!, b[7]!, b[8]!, b[9]!, b[10]!, b[11]!, b[12]!, b[13]!, b[14]!, b[15]!, b[16]!, b[17]!, b[18]!, b[19]!, b[20]!);
-      case 22: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!, b[6]!, b[7]!, b[8]!, b[9]!, b[10]!, b[11]!, b[12]!, b[13]!, b[14]!, b[15]!, b[16]!, b[17]!, b[18]!, b[19]!, b[20]!, b[21]!);
-      case 23: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!, b[6]!, b[7]!, b[8]!, b[9]!, b[10]!, b[11]!, b[12]!, b[13]!, b[14]!, b[15]!, b[16]!, b[17]!, b[18]!, b[19]!, b[20]!, b[21]!, b[22]!);
-      case ASCII_MAX: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!, b[6]!, b[7]!, b[8]!, b[9]!, b[10]!, b[11]!, b[12]!, b[13]!, b[14]!, b[15]!, b[16]!, b[17]!, b[18]!, b[19]!, b[20]!, b[21]!, b[22]!, b[23]!);
-      default: return SHARED_DECODER.decode(b.subarray(0, len));
+      case 1:
+        return String.fromCharCode(b[0]!);
+      case 2:
+        return String.fromCharCode(b[0]!, b[1]!);
+      case 3:
+        return String.fromCharCode(b[0]!, b[1]!, b[2]!);
+      case 4:
+        return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!);
+      case 5:
+        return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!);
+      case 6:
+        return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!);
+      case 7:
+        return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!, b[6]!);
+      case 8:
+        return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!, b[6]!, b[7]!);
+      case 9:
+        return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!, b[6]!, b[7]!, b[8]!);
+      case 10:
+        return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!, b[6]!, b[7]!, b[8]!, b[9]!);
+      case 11:
+        return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!, b[6]!, b[7]!, b[8]!, b[9]!, b[10]!);
+      case 12:
+        return String.fromCharCode(
+          b[0]!,
+          b[1]!,
+          b[2]!,
+          b[3]!,
+          b[4]!,
+          b[5]!,
+          b[6]!,
+          b[7]!,
+          b[8]!,
+          b[9]!,
+          b[10]!,
+          b[11]!,
+        );
+      case 13:
+        return String.fromCharCode(
+          b[0]!,
+          b[1]!,
+          b[2]!,
+          b[3]!,
+          b[4]!,
+          b[5]!,
+          b[6]!,
+          b[7]!,
+          b[8]!,
+          b[9]!,
+          b[10]!,
+          b[11]!,
+          b[12]!,
+        );
+      case 14:
+        return String.fromCharCode(
+          b[0]!,
+          b[1]!,
+          b[2]!,
+          b[3]!,
+          b[4]!,
+          b[5]!,
+          b[6]!,
+          b[7]!,
+          b[8]!,
+          b[9]!,
+          b[10]!,
+          b[11]!,
+          b[12]!,
+          b[13]!,
+        );
+      case 15:
+        return String.fromCharCode(
+          b[0]!,
+          b[1]!,
+          b[2]!,
+          b[3]!,
+          b[4]!,
+          b[5]!,
+          b[6]!,
+          b[7]!,
+          b[8]!,
+          b[9]!,
+          b[10]!,
+          b[11]!,
+          b[12]!,
+          b[13]!,
+          b[14]!,
+        );
+      case 16:
+        return String.fromCharCode(
+          b[0]!,
+          b[1]!,
+          b[2]!,
+          b[3]!,
+          b[4]!,
+          b[5]!,
+          b[6]!,
+          b[7]!,
+          b[8]!,
+          b[9]!,
+          b[10]!,
+          b[11]!,
+          b[12]!,
+          b[13]!,
+          b[14]!,
+          b[15]!,
+        );
+      case 17:
+        return String.fromCharCode(
+          b[0]!,
+          b[1]!,
+          b[2]!,
+          b[3]!,
+          b[4]!,
+          b[5]!,
+          b[6]!,
+          b[7]!,
+          b[8]!,
+          b[9]!,
+          b[10]!,
+          b[11]!,
+          b[12]!,
+          b[13]!,
+          b[14]!,
+          b[15]!,
+          b[16]!,
+        );
+      case 18:
+        return String.fromCharCode(
+          b[0]!,
+          b[1]!,
+          b[2]!,
+          b[3]!,
+          b[4]!,
+          b[5]!,
+          b[6]!,
+          b[7]!,
+          b[8]!,
+          b[9]!,
+          b[10]!,
+          b[11]!,
+          b[12]!,
+          b[13]!,
+          b[14]!,
+          b[15]!,
+          b[16]!,
+          b[17]!,
+        );
+      case 19:
+        return String.fromCharCode(
+          b[0]!,
+          b[1]!,
+          b[2]!,
+          b[3]!,
+          b[4]!,
+          b[5]!,
+          b[6]!,
+          b[7]!,
+          b[8]!,
+          b[9]!,
+          b[10]!,
+          b[11]!,
+          b[12]!,
+          b[13]!,
+          b[14]!,
+          b[15]!,
+          b[16]!,
+          b[17]!,
+          b[18]!,
+        );
+      case 20:
+        return String.fromCharCode(
+          b[0]!,
+          b[1]!,
+          b[2]!,
+          b[3]!,
+          b[4]!,
+          b[5]!,
+          b[6]!,
+          b[7]!,
+          b[8]!,
+          b[9]!,
+          b[10]!,
+          b[11]!,
+          b[12]!,
+          b[13]!,
+          b[14]!,
+          b[15]!,
+          b[16]!,
+          b[17]!,
+          b[18]!,
+          b[19]!,
+        );
+      case 21:
+        return String.fromCharCode(
+          b[0]!,
+          b[1]!,
+          b[2]!,
+          b[3]!,
+          b[4]!,
+          b[5]!,
+          b[6]!,
+          b[7]!,
+          b[8]!,
+          b[9]!,
+          b[10]!,
+          b[11]!,
+          b[12]!,
+          b[13]!,
+          b[14]!,
+          b[15]!,
+          b[16]!,
+          b[17]!,
+          b[18]!,
+          b[19]!,
+          b[20]!,
+        );
+      case 22:
+        return String.fromCharCode(
+          b[0]!,
+          b[1]!,
+          b[2]!,
+          b[3]!,
+          b[4]!,
+          b[5]!,
+          b[6]!,
+          b[7]!,
+          b[8]!,
+          b[9]!,
+          b[10]!,
+          b[11]!,
+          b[12]!,
+          b[13]!,
+          b[14]!,
+          b[15]!,
+          b[16]!,
+          b[17]!,
+          b[18]!,
+          b[19]!,
+          b[20]!,
+          b[21]!,
+        );
+      case 23:
+        return String.fromCharCode(
+          b[0]!,
+          b[1]!,
+          b[2]!,
+          b[3]!,
+          b[4]!,
+          b[5]!,
+          b[6]!,
+          b[7]!,
+          b[8]!,
+          b[9]!,
+          b[10]!,
+          b[11]!,
+          b[12]!,
+          b[13]!,
+          b[14]!,
+          b[15]!,
+          b[16]!,
+          b[17]!,
+          b[18]!,
+          b[19]!,
+          b[20]!,
+          b[21]!,
+          b[22]!,
+        );
+      case ASCII_MAX:
+        return String.fromCharCode(
+          b[0]!,
+          b[1]!,
+          b[2]!,
+          b[3]!,
+          b[4]!,
+          b[5]!,
+          b[6]!,
+          b[7]!,
+          b[8]!,
+          b[9]!,
+          b[10]!,
+          b[11]!,
+          b[12]!,
+          b[13]!,
+          b[14]!,
+          b[15]!,
+          b[16]!,
+          b[17]!,
+          b[18]!,
+          b[19]!,
+          b[20]!,
+          b[21]!,
+          b[22]!,
+          b[23]!,
+        );
+      default:
+        return SHARED_DECODER.decode(b.subarray(0, len));
     }
   }
 

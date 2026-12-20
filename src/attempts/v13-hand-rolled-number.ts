@@ -71,8 +71,8 @@ const SHARED_DECODER = new TextDecoder('utf-8', { fatal: true });
 // Multiplying or dividing by these is bit-exact; outside this range the
 // hand-rolled decoder falls back to Number(string) for correctness.
 const POW10: readonly number[] = [
-  1, 10, 100, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10,
-  1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+  1, 10, 100, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21,
+  1e22,
 ];
 
 // ─── Parse states ────────────────────────────────────────────────────────────

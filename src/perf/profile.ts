@@ -13,8 +13,7 @@ const attemptId = process.argv[5] ?? CHAMPION.id;
 const attempt = ATTEMPTS.find((a) => a.id === attemptId) ?? CHAMPION;
 
 const fixture = getFixture(fixtureName);
-const listener =
-  listenerName === '2arg' ? (_v: JsonValue, _p: string) => {} : () => {};
+const listener = listenerName === '2arg' ? (_v: JsonValue, _p: string) => {} : () => {};
 
 // Warm-up: 3 iterations.
 for (let i = 0; i < 3; i++) {

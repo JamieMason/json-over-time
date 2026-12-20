@@ -133,7 +133,11 @@ describe.each(ATTEMPTS)('$id $name', (a) => {
     test('strings', () => expect(parse('["a","b","c"]')).toEqual(['a', 'b', 'c']));
     test('booleans', () => expect(parse('[true,false]')).toEqual([true, false]));
     test('mixed', () => expect(parse('[1,"two",true,null]')).toEqual([1, 'two', true, null]));
-    test('nested', () => expect(parse('[[1,2],[3,4]]')).toEqual([[1, 2], [3, 4]]));
+    test('nested', () =>
+      expect(parse('[[1,2],[3,4]]')).toEqual([
+        [1, 2],
+        [3, 4],
+      ]));
     test('deeply nested', () => expect(parse('[[[1]]]')).toEqual([[[1]]]));
     test('whitespace', () => expect(parse('[ 1 , 2 , 3 ]')).toEqual([1, 2, 3]));
     test('newlines', () => expect(parse('[\n  1,\n  2\n]')).toEqual([1, 2]));
@@ -386,7 +390,6 @@ describe.each([
     );
   });
 });
-
 
 // Plan-18 specific: the string-value intern table is direct-mapped, so a slot
 // can hold a different value that merely hashes to the same bucket. The

@@ -19,8 +19,7 @@ if (!attempt) {
 }
 
 const fixture = getFixture(fixtureName);
-const listener =
-  listenerName === '2arg' ? (_v: JsonValue, _p: string) => {} : () => {};
+const listener = listenerName === '2arg' ? (_v: JsonValue, _p: string) => {} : () => {};
 
 // Warm-up: 3 iterations to let TurboFan tier the hot methods.
 for (let i = 0; i < 3; i++) {

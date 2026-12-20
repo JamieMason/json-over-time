@@ -353,11 +353,7 @@ export class JsonOverTimeV02 {
           }
           if (byte === B_OPENING_CURLY) {
             this.stackTop = stackTop;
-            stack[++stackTop] = this.acquireFrame(
-              false,
-              Object.create(null) as Record<string, unknown>,
-              currentPath,
-            );
+            stack[++stackTop] = this.acquireFrame(false, Object.create(null) as Record<string, unknown>, currentPath);
             st = State.OBJ_OPEN;
             break;
           }

@@ -137,11 +137,7 @@ export class JsonOverTimeV12PathAware {
     this.poolTop = -1;
   }
 
-  private acquireFrame(
-    isArray: boolean,
-    value: Record<string, unknown> | unknown[],
-    path: string,
-  ): PathAwareFrame {
+  private acquireFrame(isArray: boolean, value: Record<string, unknown> | unknown[], path: string): PathAwareFrame {
     let f: PathAwareFrame;
     if (this.poolTop >= 0) {
       f = this.pool[this.poolTop--]!;
@@ -682,10 +678,7 @@ export class JsonOverTimeV12PathFree {
     this.poolTop = -1;
   }
 
-  private acquireFrame(
-    isArray: boolean,
-    value: Record<string, unknown> | unknown[],
-  ): PathFreeFrame {
+  private acquireFrame(isArray: boolean, value: Record<string, unknown> | unknown[]): PathFreeFrame {
     let f: PathFreeFrame;
     if (this.poolTop >= 0) {
       f = this.pool[this.poolTop--]!;
@@ -773,10 +766,7 @@ export class JsonOverTimeV12PathFree {
       return;
     }
     if (byte === B_OPENING_CURLY) {
-      this.stack[++this.stackTop] = this.acquireFrame(
-        false,
-        Object.create(null) as Record<string, unknown>,
-      );
+      this.stack[++this.stackTop] = this.acquireFrame(false, Object.create(null) as Record<string, unknown>);
       this.st = State.OBJ_OPEN;
       return;
     }
@@ -1156,9 +1146,7 @@ export class JsonOverTimeV12PathFree {
 
 // ─── Factory — picks specialised class by listener arity at construction ─────
 
-export function jsonOverTimeV12(
-  emit: JsonListenerV6,
-): { onChunk(chunk: Uint8Array): void; onDone(): void } {
+export function jsonOverTimeV12(emit: JsonListenerV6): { onChunk(chunk: Uint8Array): void; onDone(): void } {
   return emit.length >= 2
     ? new JsonOverTimeV12PathAware(emit)
     : new JsonOverTimeV12PathFree(emit as (v: JsonValue) => void);

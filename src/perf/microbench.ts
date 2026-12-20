@@ -94,8 +94,8 @@ const r7 = bench('Number(string) (no decode)', 5_000_000, () => {
 //    (no class lookup / `this` binding cost) — establishes the falsification
 //    floor (<80 ns/op) for plan 13.
 const POW10_MB: readonly number[] = [
-  1, 10, 100, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10,
-  1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+  1, 10, 100, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21,
+  1e22,
 ];
 const SHARED_DECODER_MB = SHARED_DECODER;
 function decodeNumber(buf: Uint8Array, len: number): number {
@@ -163,15 +163,24 @@ function decodeNumber(buf: Uint8Array, len: number): number {
 //    abbreviated here to the lengths the sample data uses.
 function asciiToStringMB(b: Uint8Array, len: number): string {
   switch (len) {
-    case 1: return String.fromCharCode(b[0]!);
-    case 2: return String.fromCharCode(b[0]!, b[1]!);
-    case 3: return String.fromCharCode(b[0]!, b[1]!, b[2]!);
-    case 4: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!);
-    case 5: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!);
-    case 6: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!);
-    case 7: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!, b[6]!);
-    case 8: return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!, b[6]!, b[7]!);
-    default: return SHARED_DECODER.decode(b.subarray(0, len));
+    case 1:
+      return String.fromCharCode(b[0]!);
+    case 2:
+      return String.fromCharCode(b[0]!, b[1]!);
+    case 3:
+      return String.fromCharCode(b[0]!, b[1]!, b[2]!);
+    case 4:
+      return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!);
+    case 5:
+      return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!);
+    case 6:
+      return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!);
+    case 7:
+      return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!, b[6]!);
+    case 8:
+      return String.fromCharCode(b[0]!, b[1]!, b[2]!, b[3]!, b[4]!, b[5]!, b[6]!, b[7]!);
+    default:
+      return SHARED_DECODER.decode(b.subarray(0, len));
   }
 }
 let ai = 0;
