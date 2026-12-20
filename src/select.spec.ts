@@ -343,3 +343,79 @@ describe('selectValues', () => {
     expect(paths).toEqual(['0', '1']);
   });
 });
+
+describe('split array elements', () => {
+  const prefix = '{"items":[' + '{"id":0},'.repeat(80);
+  const tail = ',{"id":2}'.repeat(80) + ']}';
+
+  test('tracks odd and even backslashes across every byte boundary of a selected container', () => {
+    const strings = Array.from({ length: 8 }, (_, i) => '\\'.repeat(i) + '"}][🍓' + '\\'.repeat(i));
+    const row = { strings, after: [{ ok: true }] };
+    const bytes = encoder.encode(JSON.stringify([row, 42]));
+    for (let i = 1; i < bytes.length; i++) {
+      const values: JsonValue[] = [];
+      const parser = selectValues([EACH], (v) => values.push(v));
+      parser.onChunk(bytes.subarray(0, i));
+      parser.onChunk(bytes.subarray(i));
+      parser.onDone();
+      expect(values).toStrictEqual([row, 42]);
+    }
+  });
+
+  test('never emits containers with malformed strings, even in one-byte chunks', () => {
+    for (const value of ['\\u0X00', 'bad\nline', '\\q', '\u0000']) {
+      const values: JsonValue[] = [];
+      const parser = selectValues([EACH], (v) => values.push(v));
+      expect(() => {
+        for (const byte of encoder.encode('[{"s":"' + value + '"}]')) parser.onChunk(Uint8Array.of(byte));
+        parser.onDone();
+      }).toThrow(SyntaxError);
+      expect(values).toHaveLength(0);
+    }
+  });
+
+  test('preserves indexes and delivery when the next batch starts inside a string escape', () => {
+    const events: Event[] = [];
+    const parser = current(['items', EACH], (v, path) => events.push([v, path]));
+    parser.onChunk(encoder.encode(prefix + '{"id":1,"nested":[{"s":"\\u00'));
+    expect(events).toHaveLength(80);
+    parser.onChunk(encoder.encode('22}["}]}' + tail));
+    expect(events).toHaveLength(161);
+    expect(events[80]).toStrictEqual([{ id: 1, nested: [{ s: '"}[' }] }, 'items.80']);
+    expect(events.at(-1)).toStrictEqual([{ id: 2 }, 'items.160']);
+    parser.onDone();
+  });
+
+  test('falls back without losing the prefix if the last separator is nested', () => {
+    const items = Array.from({ length: 100 }, (_, id) => ({ id }));
+    const events: JsonValue[] = [];
+    const parser = selectValues(['items', EACH], (v) => events.push(v));
+    parser.onChunk(encoder.encode(prefix + '{"id":1,"nested":['));
+    parser.onChunk(encoder.encode(JSON.stringify(items).slice(1) + '}]}'));
+    parser.onDone();
+    expect(events).toHaveLength(81);
+    expect(events.at(-1)).toStrictEqual({ id: 1, nested: items });
+  });
+
+  test('a resumed match cannot exceed the source limit or hide invalid JSON', () => {
+    for (const [value, error] of [
+      ['a'.repeat(1000), RangeError],
+      ['\\q', SyntaxError],
+    ] as const) {
+      const parser = selectValues(['items', EACH], () => {}, 900);
+      parser.onChunk(encoder.encode(prefix + '{"id":1,"s":"'));
+      expect(() => parser.onChunk(encoder.encode(value + '"}' + tail))).toThrow(error);
+    }
+  });
+
+  test('does not retry when a listener rejects the resumed row', () => {
+    let n = 0;
+    const error = new SyntaxError('consumer');
+    const parser = selectValues(['items', EACH], () => {
+      if (++n === 81) throw error;
+    });
+    parser.onChunk(encoder.encode(prefix + '{"id":'));
+    expect(() => parser.onChunk(encoder.encode('1}' + tail))).toThrow(error);
+    expect(n).toBe(81);
+  });
+});

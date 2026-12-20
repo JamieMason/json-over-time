@@ -66,6 +66,10 @@ export function pick(first: string, ...rest: string[]): PickFields {
 export const WINDOW_BYTES = 64 * 1024;
 const QUOTE = 0x22;
 const BACKSLASH = 0x5c;
+const OPEN_BRACE = 0x7b;
+const CLOSE_BRACE = 0x7d;
+const OPEN_BRACKET = 0x5b;
+const CLOSE_BRACKET = 0x5d;
 
 const enum Expect {
   Value,
@@ -144,6 +148,7 @@ class SliceParser {
   private picked?: JsonObject;
   private field = '';
   private readonly batchDepth: number;
+  private separator = '';
   private retryDelay = 0;
   private skipWindows = 0;
   private isKey = false;
@@ -188,7 +193,43 @@ class SliceParser {
     if (this.token >= Token.Minus) this.endNumber('', 0);
     if (this.open || this.token !== Token.None || this.expect !== Expect.End) throw new SyntaxError('Incomplete JSON');
     this.expect = Expect.Value;
+    this.separator = '';
     this.retryDelay = this.skipWindows = 0;
+  }
+
+  // Only locate the end of a selected container. JSON.parse validates its
+  // contents, including every escape, before we deliver it.
+  private scanContainer(text: string, i: number): number {
+    let open = this.open;
+    let quoted = this.token !== Token.None;
+    if (this.token === Token.Escape) i++; // Escaped by the previous window.
+    while (i < text.length) {
+      if (quoted) {
+        const quote = text.indexOf('"', i);
+        const end = quote < 0 ? text.length : quote;
+        // An odd run of backslashes escapes the quote (or next window's
+        // first character). Pairs of backslashes cancel one another.
+        let pos = end;
+        while (pos > i && text.charCodeAt(pos - 1) === BACKSLASH) pos--;
+        const escaped = (end - pos) % 2 !== 0;
+        if (quote < 0) {
+          this.open = open;
+          this.token = escaped ? Token.Escape : Token.String;
+          return end;
+        }
+        quoted = escaped;
+        i = quote + 1;
+      } else {
+        const code = text.charCodeAt(i++);
+        if (code === QUOTE) quoted = true;
+        else if (code === OPEN_BRACE || code === OPEN_BRACKET) open++;
+        else if ((code === CLOSE_BRACE || code === CLOSE_BRACKET) && --open === 0) break;
+      }
+    }
+    this.open = open;
+    this.token = quoted ? Token.String : Token.None;
+    if (open === 0) this.complete(text, i);
+    return i;
   }
 
   private scan(text: string): void {
@@ -199,7 +240,30 @@ class SliceParser {
       this.skipWindows--;
       canBatch = false;
     }
+    // A selected array element may already have begun in a previous window.
+    // Limit the prefix to the new input length so failed guesses stay linear.
+    if (canBatch && this.open && this.depth === this.batchDepth && this.separator && this.buffered <= text.length) {
+      const frame = this.frames[this.depth - 1]!;
+      const end = text.lastIndexOf(this.separator);
+      if (frame.index > 1 && end > 0 && this.buffered + end <= Math.min(this.maxChars, WINDOW_BYTES)) {
+        canBatch = false;
+        const values = parseBatch(this.prefix + this.fragments.join('') + text.slice(0, end));
+        if (values) {
+          this.resetSpan();
+          this.open = 0;
+          this.token = Token.None;
+          this.expect = Expect.Delimiter;
+          frame.index--; // begin() already counted the partial element.
+          this.deliverBatch(values, frame);
+          i = end;
+        }
+      }
+    }
     while (i < text.length) {
+      if (this.open) {
+        i = this.scanContainer(text, i);
+        continue;
+      }
       if (this.token === Token.String) {
         // No substring allocation for skipped strings.
         let end = i;
@@ -214,7 +278,7 @@ class SliceParser {
         if (stop === QUOTE) {
           this.token = Token.None;
           if (this.isKey) this.endKey(text, i);
-          else if (this.open === 0) this.complete(text, i);
+          else this.complete(text, i);
         } else if (stop === BACKSLASH) {
           this.escaped = true;
           this.token = Token.Escape;
@@ -235,15 +299,6 @@ class SliceParser {
         if (!/[0-9a-fA-F]/.test(c)) throw new SyntaxError('Invalid hex digit');
         if (--this.remaining === 0) this.token = Token.String;
         i++;
-        continue;
-      }
-      // For a selected container just find its end. The string scanner above
-      // handles quoted delimiters and escapes. JSON.parse checks the grammar.
-      if (this.open > 0) {
-        i++;
-        if (c === '"') this.token = Token.String;
-        else if (c === '{' || c === '[') this.open++;
-        else if ((c === '}' || c === ']') && --this.open === 0) this.complete(text, i);
         continue;
       }
       if (this.token === Token.Keyword) {
@@ -353,20 +408,14 @@ class SliceParser {
       if (colon !== -1 && colon - after <= 24) after = colon + 1;
     }
     const sep = ',' + text.slice(before, after);
+    this.separator = sep;
     const end = text.lastIndexOf(sep);
     if (end - start < 256) return start;
     const key = this.projection?.key;
     const raw = text.slice(start, end);
     if (key !== undefined && raw.includes('\\u')) return start;
-    let values: JsonValue[];
-    try {
-      values = JSON.parse('[' + raw + ']');
-    } catch (e) {
-      if (e instanceof SyntaxError) return start;
-      throw e;
-    }
-    // No callbacks inside the try block. A listener's SyntaxError must
-    // propagate without replaying any values.
+    const values = parseBatch(raw);
+    if (!values) return start;
     if (this.projection && !hasUnambiguousKeys(raw, values, this.projection.key, this.projection.pattern)) {
       // An isolated duplicate needn't disable batching for the whole document.
       // Back off when a common key (e.g. id) keeps appearing at several depths.
@@ -375,6 +424,12 @@ class SliceParser {
       return start;
     }
     this.retryDelay = 0;
+    this.deliverBatch(values, frame);
+    return end;
+  }
+
+  private deliverBatch(values: JsonValue[], frame: Frame): void {
+    const key = this.projection?.key;
     const listener = this.listener;
     if (this.fields) {
       // A pick represents the finished object, so JSON.parse's last-key-wins
@@ -392,7 +447,7 @@ class SliceParser {
         values.length = count;
         listener.emitBatch(values);
       }
-      return end;
+      return;
     }
     if (!listener.paths) {
       frame.index += values.length;
@@ -410,7 +465,6 @@ class SliceParser {
         else if (hasKey(row, key)) listener.emit(row[key]!, path + '.' + key);
       }
     }
-    return end;
   }
 
   private begin(c: string, i: number): void {
@@ -542,6 +596,17 @@ class SliceParser {
       throw new SyntaxError('Incomplete number');
     this.token = Token.None;
     this.complete(text, end);
+  }
+}
+
+// Only catch boundary guesses. A listener's SyntaxError must propagate
+// without replaying any values.
+function parseBatch(raw: string): JsonValue[] | undefined {
+  try {
+    return JSON.parse('[' + raw + ']');
+  } catch (e) {
+    if (e instanceof SyntaxError) return undefined;
+    throw e;
   }
 }
 
