@@ -89,6 +89,13 @@ const CLOSE_BRACKET = 0x5d;
 // oxlint-disable-next-line no-control-regex -- JSON forbids unescaped U+0000 through U+001F.
 const STRING_SPECIAL = /["\\\x00-\x1f]/;
 
+// Match at the current value only. Each item must end in a real comma,
+// so a split number or an escaped string stays with the incremental parser.
+// Limit repetition to bound the regex engine's stack on dense arrays.
+const SKIPPED_ITEMS =
+  // oxlint-disable-next-line no-control-regex -- Exclude every unescaped JSON control character.
+  /(?:(?:-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null|"[^"\\\x00-\x1f]*"),[ \t\r\n]*){1,128}/y;
+
 const enum Expect {
   Value,
   End,
@@ -412,6 +419,17 @@ class SliceParser {
                   i = end;
                   this.expect = Expect.Delimiter;
                   break;
+                }
+              }
+            }
+            if (this.depth && c !== '{' && c !== '[') {
+              const frame = this.frames[this.depth - 1]!;
+              if (frame.array && !frame.matches) {
+                SKIPPED_ITEMS.lastIndex = i;
+                if (SKIPPED_ITEMS.test(text)) {
+                  i = SKIPPED_ITEMS.lastIndex;
+                  this.expect = Expect.Value; // A comma requires another value.
+                  continue;
                 }
               }
             }

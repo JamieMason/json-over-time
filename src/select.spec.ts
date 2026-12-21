@@ -394,6 +394,46 @@ describe('incremental numbers', () => {
   });
 });
 
+describe('skipped array items', () => {
+  test('resumes at escapes, containers, whitespace, window boundaries and the repetition limit', () => {
+    const items = ['-0', '12345', '0.25', '3.0e-10', '-7E+12', 'true', 'false', 'null', '"🍎,[]"'];
+    const run = Array.from({ length: 300 }, (_, i) => items[i % items.length]).join(', \n\t');
+    const skipped = '[' + run + ', "x\\"y", {}, [1,2,3], ' + run + ' ]';
+    const bytes = encoder.encode('{"skip":' + skipped + ',"result":1,"extra":' + skipped + ',"result":2}');
+    for (const maxWindowBytes of [1, 5, 31, 128, 1024, 65536]) {
+      const events: Event[] = [];
+      const parser = current(['result'], (v, path) => events.push([v, path]), { maxChars: 1, maxWindowBytes });
+      parser.onChunk(bytes);
+      parser.onDone();
+      expect(events).toStrictEqual([
+        [1, 'result'],
+        [2, 'result'],
+      ]);
+    }
+  });
+
+  test('requires valid separators and values even if a window ends just after a comma', () => {
+    for (const bad of [']', ',0]', '1 2]', '\u00a02]', '"a\u0000b",2]', 'falsee,1]', '"\\q",2]', '1e,1]', '']) {
+      const prefix = '[' + '0,'.repeat(256);
+      for (const parts of [[prefix, bad], [prefix + bad]]) {
+        const parser = selectValues(['unmatched'], () => {});
+        expect(() => {
+          for (const text of parts) parser.onChunk(encoder.encode(text));
+          parser.onDone();
+        }).toThrow(SyntaxError);
+      }
+    }
+  });
+
+  test('counts primitive positions in arrays on the selected path', () => {
+    const events: Event[] = [];
+    const parser = current([EACH, 'id'], (v, path) => events.push([v, path]));
+    parser.onChunk(encoder.encode('[' + '1,null,"str",true,'.repeat(140) + '{"id":42}]'));
+    parser.onDone();
+    expect(events).toStrictEqual([[42, '560.id']]);
+  });
+});
+
 describe('split array elements', () => {
   const prefix = '{"items":[' + '{"id":0},'.repeat(80);
   const tail = ',{"id":2}'.repeat(80) + ']}';
