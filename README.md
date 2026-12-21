@@ -209,9 +209,10 @@ contain up to 1,048,576 UTF-16 code units of JSON source by default.
 Larger matches throw a `RangeError`. Use a deeper selector or increase
 the limit for larger records.
 
-The selector scans in windows, using `JSON.parse` on complete values
-and on validated batches of array elements. If an element spans windows, the
-parser can include its buffered prefix in the next batch. Invalid escapes
+The selector scans in windows. It uses `JSON.parse` for complete strings,
+containers and batches of array elements. It converts individual numbers,
+booleans and `null` after validating their JSON syntax. If an element spans
+windows, the parser can include its buffered prefix in the next batch. Invalid escapes
 or control characters in a selected string, object or array may be reported
 when the value closes. Validation always precedes delivery of that value.
 
@@ -261,6 +262,11 @@ Run `pnpm run bench:select 128 9 --split` to exercise values that span
 chunks. It measures short and long records, selecting plain or escaped
 text, and selecting an ID while skipping the text. Try 1,024 and 65,536
 bytes to see how the cost changes as fewer values cross chunk boundaries.
+
+Run `pnpm run bench:select 1024 9 --scan` to measure selecting IDs after
+large arrays, matching keys that repeat at different depths and reading
+arrays of numbers or literals. The selector benchmarks check each value
+and path from the current parser in a separate untimed pass.
 
 The table reports median, minimum and maximum document time, throughput,
 median time to first result and the change in live JS heap after GC just

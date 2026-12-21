@@ -554,3 +554,57 @@ pnpm run bench:select 128 9 --split
 pnpm run bench:select 1024 9 --split
 pnpm run bench:select 65536 9 --split
 ```
+
+## v31 skipped arrays, numbers and keys, 21 December 2026
+
+In an array outside the selector path, a sticky regular expression
+validates up to 128 comma-terminated primitive items at a time. The cap
+limits the engine's stack use. A partial number, string escape, container
+or unexpected character returns control to the incremental scanner.
+We also tried grouping object fields. That slowed down the event fixture,
+so objects still use the ordinary key and value checks.
+
+The scanner now consumes digit runs and compares unescaped literal keys
+in place. After checking the JSON syntax it can convert individual numbers
+with `Number` and emit booleans and `null` directly.
+
+### Callback timings
+
+Each pair is **v30 / v31** in median milliseconds for nine timed parses
+per process on Node v24.22.3 arm64. The same harness ran with selectors
+from `0946210` and `e53ab03` in both orders on a busy machine. Timings
+include chunk views, path construction and callback delivery.
+
+| Selection                 | Order   |         128 B |         1 KiB |        64 KiB |
+| ------------------------- | ------- | ------------: | ------------: | ------------: |
+| ID after floats           | Forward |  14.74 / 6.64 |  11.71 / 2.67 |  11.61 / 2.16 |
+| ID after floats           | Reverse |  15.23 / 6.93 |  12.43 / 2.77 |  12.13 / 2.32 |
+| ID after mixed primitives | Forward |  13.21 / 4.27 |  11.13 / 2.18 |  11.62 / 2.18 |
+| ID after mixed primitives | Reverse |  13.74 / 4.56 |  12.63 / 2.31 |  12.46 / 2.31 |
+| ID repeated at two depths | Forward | 19.64 / 17.50 | 16.55 / 15.48 | 16.98 / 15.35 |
+| ID repeated at two depths | Reverse | 20.40 / 18.84 | 18.14 / 16.43 | 18.36 / 17.18 |
+| Boolean and null elements | Forward |  13.90 / 9.29 |   3.71 / 3.54 |   3.19 / 3.12 |
+| Boolean and null elements | Reverse |  14.03 / 9.90 |   3.91 / 4.20 |   3.31 / 3.53 |
+| Floating-point elements   | Forward | 23.88 / 17.97 |   7.87 / 7.45 |   6.64 / 6.49 |
+| Floating-point elements   | Reverse | 25.66 / 19.73 |   8.59 / 8.24 |   8.01 / 7.08 |
+| Event fixture ID          | Forward | 74.80 / 69.82 | 55.20 / 53.20 | 57.20 / 54.91 |
+| Event fixture ID          | Reverse | 79.50 / 77.18 | 63.21 / 60.40 | 61.26 / 58.09 |
+
+The largest improvement was for 20 records with an ID following an array
+of 10,000 floats or 24,000 mixed primitives. Each array is larger than
+the default window. Reading every element benefited most at 128 bytes,
+where v31 still parsed elements individually. The smaller differences
+on the event fixture need a quiet-machine check.
+
+As a separate stress test, we streamed 64 MiB of repeated `0,` pairs
+before a final number and a selected ID, with a 24 MiB V8 old-space limit.
+With 64 KiB windows, time fell from 402 to 81 ms and peak RSS rose from
+54 to 59 MiB. At 1 MiB windows, time fell from 439 to 84 ms and peak RSS
+rose from 68 to 72 MiB. These are single runs. RSS includes the runtime,
+buffers and other memory outside old space.
+
+```sh
+pnpm run bench:select 128 9 --scan
+pnpm run bench:select 1024 9 --scan
+pnpm run bench:select 65536 9 --scan
+```

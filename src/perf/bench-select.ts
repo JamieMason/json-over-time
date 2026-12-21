@@ -1,8 +1,8 @@
 // Run each implementation in its own process to keep JIT feedback independent.
-// Usage: pnpm run bench:select [chunk bytes] [odd number of timed runs] [--properties | --pick | --utf8 | --split]
+// Usage: pnpm run bench:select [chunk bytes] [odd number of timed runs] [--properties | --pick | --utf8 | --split | --scan]
 import { deepStrictEqual } from 'node:assert';
 import { spawnSync } from 'node:child_process';
-import type { JsonObject } from 'type-fest';
+import type { JsonObject, JsonValue } from 'type-fest';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { jsonOverTimeV19 } from '../attempts/v19-value-intern-arena.js';
@@ -17,10 +17,11 @@ const { values, positionals } = parseArgs({
     pick: { type: 'boolean' },
     utf8: { type: 'boolean' },
     split: { type: 'boolean' },
+    scan: { type: 'boolean' },
   },
 });
 if (Object.values(values).filter(Boolean).length > 1)
-  throw new Error('Choose one of --pick, --properties, --utf8 or --split');
+  throw new Error('Choose one of --pick, --properties, --utf8, --split or --scan');
 const [sizeArg, runsArg, fixture, selection, implementation] = positionals;
 const chunkSize = Number(sizeArg ?? 65536);
 const runs = Number(runsArg ?? 7);
@@ -49,6 +50,15 @@ if (!fixture) {
 }
 
 function cases(): Record<string, string[]> {
+  if (values.scan)
+    return {
+      'scan-floats': ['id'],
+      'scan-mixed': ['id'],
+      'scan-keys': ['id'],
+      'scan-literals': ['rows'],
+      'number-heavy': ['rows'],
+      'string-heavy': ['id'],
+    };
   if (values.split)
     return {
       'split-short': ['rows'],
@@ -75,7 +85,7 @@ function cases(): Record<string, string[]> {
 
 function implementations(field: string) {
   if (values.pick) return ['separate', 'manual', 'pick'];
-  if (values.properties || values.utf8 || values.split) return ['current'];
+  if (values.properties || values.utf8 || values.split || values.scan) return ['current'];
   return field === 'rows' ? ['native', 'v19', 'v20', 'current'] : ['v19', 'v20', 'current'];
 }
 
@@ -145,7 +155,27 @@ function median(samples: number[]): number {
 
 function input(name: string) {
   let json: string;
-  if (name.startsWith('split-')) {
+  if (name === 'scan-floats' || name === 'scan-mixed') {
+    // Each skipped array exceeds a default window, so a native batch
+    // of whole records cannot hide the cost of reaching the ID.
+    const data =
+      name === 'scan-floats'
+        ? Array.from({ length: 10_000 }, (_, i) => Math.sin(i))
+        : Array.from({ length: 4000 }, () => [null, true, -0.35, false, 'a,b', 1e-8]).flat();
+    json = JSON.stringify(Array.from({ length: 20 }, (_, id) => ({ data, id })));
+  } else if (name === 'scan-keys') {
+    // Both levels contain the requested key. The parser must distinguish them.
+    json = JSON.stringify(
+      Array.from({ length: 50_000 }, (_, id) => ({
+        kind: 'abc',
+        id,
+        active: id % 2 === 0,
+        nested: { id: id + 1, extra: 5555 },
+      })),
+    );
+  } else if (name === 'scan-literals') {
+    json = '[' + 'true,null,false,'.repeat(80_000) + 'true]';
+  } else if (name.startsWith('split-')) {
     // The long fields each occupy 90,000 bytes inside the JSON quotes.
     const short = name === 'split-short';
     const text = name === 'split-escaped' ? ('a'.repeat(994) + '"\\\n').repeat(90) : 'a'.repeat(short ? 95 : 90_000);
@@ -174,6 +204,10 @@ function input(name: string) {
     json = JSON.stringify(Array.from({ length: 100_000 }, (_, x) => ({ x, value, other: x, name: 'abcdef' })));
   } else return getFixture(name);
   return { bytes: new TextEncoder().encode(json), json };
+}
+
+function isRecord(value: JsonValue | undefined): value is JsonObject {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function measure() {
@@ -218,17 +252,19 @@ function measure() {
   const times = timings.map((t) => t.elapsed);
   const ms = median(times);
   const keys = selection?.includes('+') ? selection.split('+') : undefined;
-  if (keys || fixture?.startsWith('utf8-') || fixture?.startsWith('split-')) {
+  if (keys || implementation === 'current') {
     // Keep the reference document and comparison work out of timed and heap samples.
-    const rows: JsonObject[] = JSON.parse(json);
+    const rows: JsonValue[] = JSON.parse(json);
     const field = keys || selection === 'rows' ? undefined : selection;
     let i = 0;
     const parser = createParser((row, path) => {
-      const source = rows[i]!;
+      const source = rows[i];
       deepStrictEqual(path, field ? i + '.' + field : String(i));
       i++;
+      if (!keys && !field) return deepStrictEqual(row, source);
+      if (!isRecord(source)) throw new Error('Expected an object');
       if (keys) deepStrictEqual(row, Object.fromEntries(keys.map((key) => [key, source[key]])));
-      else deepStrictEqual(row, field ? source[field] : source);
+      else if (field) deepStrictEqual(row, source[field]);
     });
     for (let offset = 0; offset < bytes.length; offset += chunkSize) {
       parser.onChunk(bytes.subarray(offset, offset + chunkSize));
