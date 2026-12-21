@@ -319,7 +319,7 @@ class SliceParser {
         const stop = text.charCodeAt(end);
         if (stop === QUOTE) {
           this.token = Token.None;
-          if (this.isKey) this.endKey(text, i);
+          if (this.isKey) i = this.endKey(text, i);
           else this.complete(text, i);
         } else if (stop === BACKSLASH) {
           this.escaped = true;
@@ -356,12 +356,11 @@ class SliceParser {
         continue;
       }
       if (this.token === Token.Keyword) {
-        if (c !== this.keyword[this.keyword.length - this.remaining]) throw new SyntaxError('Invalid literal');
-        i++;
-        if (--this.remaining === 0) {
-          this.token = Token.None;
-          this.complete(text, i);
-        }
+        do {
+          if (text[i++] !== this.keyword[this.keyword.length - this.remaining])
+            throw new SyntaxError('Invalid literal');
+        } while (--this.remaining && i < text.length);
+        if (!this.remaining) this.complete(text, i);
         continue;
       }
       if (c === ' ' || c === '\n' || c === '\r' || c === '\t') {
@@ -619,10 +618,15 @@ class SliceParser {
     this.buffered = 0;
   }
 
-  private endKey(text: string, end: number): void {
+  private endKey(text: string, end: number): number {
     const frame = this.frames[this.depth - 1]!;
     frame.matches = false;
-    if (frame.key !== undefined && this.start >= 0 && this.checkLength(end)) {
+    if (typeof frame.key === 'string' && this.start >= 0 && !this.buffered && !this.escaped) {
+      // Compare the common, unescaped spelling without allocating a key.
+      const first = this.start + 1;
+      frame.matches = end - first - 1 === frame.key.length && text.startsWith(frame.key, first);
+      this.start = -1;
+    } else if (frame.key !== undefined && this.start >= 0 && this.checkLength(end)) {
       const key = this.take(text, end);
       const name: string = this.escaped ? JSON.parse(key) : key.slice(1, -1);
       if (typeof frame.key === 'string') frame.matches = name === frame.key;
@@ -632,16 +636,30 @@ class SliceParser {
       }
     }
     this.isKey = false;
-    this.expect = Expect.Colon;
+    if (text[end] !== ':') {
+      this.expect = Expect.Colon;
+      return end;
+    }
+    // Consume the usual compact and pretty-printed separators here.
+    this.expect = Expect.Value;
+    return text[end + 1] === ' ' ? end + 2 : end + 1;
   }
 
-  private complete(text: string, end: number, numeric = false): void {
+  private complete(text: string, end: number): void {
+    const token = this.token;
+    this.token = Token.None;
     this.expect = this.depth === 0 ? Expect.End : Expect.Delimiter;
     if (this.start >= 0) {
       this.checkLength(end);
-      const raw = this.take(text, end);
-      // endNumber has already checked the full JSON number grammar.
-      const value: JsonValue = numeric ? Number(raw) : JSON.parse(raw);
+      let value: JsonValue;
+      if (token === Token.Keyword) {
+        value = this.keyword === 'null' ? null : this.keyword === 'true';
+        this.resetSpan();
+      } else {
+        const raw = this.take(text, end);
+        // endNumber has already checked the full JSON number grammar.
+        value = token >= Token.Minus ? Number(raw) : JSON.parse(raw);
+      }
       if (this.picked) {
         this.picked[this.field] = value;
         this.field = '';
@@ -674,8 +692,7 @@ class SliceParser {
     const t = this.token;
     if (t !== Token.Zero && t !== Token.Integer && t !== Token.Fraction && t !== Token.Exponent)
       throw new SyntaxError('Incomplete number');
-    this.token = Token.None;
-    this.complete(text, end, true);
+    this.complete(text, end);
   }
 }
 

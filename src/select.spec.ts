@@ -344,6 +344,38 @@ describe('selectValues', () => {
   });
 });
 
+describe('incremental keys and literals', () => {
+  test('matches exact keys and escaped equivalents with split separators and repeated keys', () => {
+    const bytes = encoder.encode(
+      '{"ix":true,"i":false,"id2":1,"id":true,"\\u0069d": false,"id" \t:\nnull,"id":  -0,"id": "ok"}',
+    );
+    for (let i = 0; i <= bytes.length; i++) {
+      const events: Event[] = [];
+      const parser = current(['id'], (value, path) => events.push([value, path]));
+      parser.onChunk(bytes.subarray(0, i));
+      parser.onChunk(bytes.subarray(i));
+      parser.onDone();
+      expect(events).toStrictEqual([true, false, null, -0, 'ok'].map((value) => [value, 'id']));
+    }
+  });
+
+  test('delivers literals as soon as validated, respecting the source limit', () => {
+    for (const literal of ['true', 'false', 'null']) {
+      const values: JsonValue[] = [];
+      const parser = selectValues([], (v) => values.push(v), { maxChars: literal.length, maxWindowBytes: 1 });
+      parser.onChunk(encoder.encode(literal.slice(0, -1)));
+      expect(values).toHaveLength(0);
+      parser.onChunk(encoder.encode(literal.slice(-1)));
+      expect(values).toStrictEqual([JSON.parse(literal)]);
+      parser.onDone();
+      const limited = selectValues([], (v) => values.push(v), literal.length - 1);
+      expect(() => limited.onChunk(encoder.encode(literal))).toThrow(RangeError);
+      expect(() => parser.onChunk(encoder.encode(literal.slice(0, -1) + 'X'))).toThrow(SyntaxError);
+      expect(values).toHaveLength(1);
+    }
+  });
+});
+
 describe('incremental numbers', () => {
   test('preserves rounding, signed zero and exponent extremes across every byte boundary', () => {
     const numbers = [
