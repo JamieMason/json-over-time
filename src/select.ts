@@ -320,6 +320,18 @@ class SliceParser {
         } else throw new SyntaxError('Unescaped control character');
         continue;
       }
+      if (this.token >= Token.Minus) {
+        while (i < text.length && this.numberChar(text[i]!)) {
+          i++;
+          // The first digit after a sign, dot or exponent changes state.
+          // Further digits in a run cannot, except after a leading zero.
+          if (this.token === Token.Integer || this.token === Token.Fraction || this.token === Token.Exponent) {
+            while (i < text.length && isDigit(text.charCodeAt(i))) i++;
+          }
+        }
+        if (i < text.length) this.endNumber(text, i); // Revisit the delimiter.
+        continue;
+      }
       const c = text[i]!;
       if (this.token === Token.Escape) {
         if (c === 'u') {
@@ -343,11 +355,6 @@ class SliceParser {
           this.token = Token.None;
           this.complete(text, i);
         }
-        continue;
-      }
-      if (this.token >= Token.Minus) {
-        if (this.numberChar(c)) i++;
-        else this.endNumber(text, i); // Revisit the delimiter.
         continue;
       }
       if (c === ' ' || c === '\n' || c === '\r' || c === '\t') {
@@ -610,11 +617,13 @@ class SliceParser {
     this.expect = Expect.Colon;
   }
 
-  private complete(text: string, end: number): void {
+  private complete(text: string, end: number, numeric = false): void {
     this.expect = this.depth === 0 ? Expect.End : Expect.Delimiter;
     if (this.start >= 0) {
       this.checkLength(end);
-      const value: JsonValue = JSON.parse(this.take(text, end));
+      const raw = this.take(text, end);
+      // endNumber has already checked the full JSON number grammar.
+      const value: JsonValue = numeric ? Number(raw) : JSON.parse(raw);
       if (this.picked) {
         this.picked[this.field] = value;
         this.field = '';
@@ -648,8 +657,12 @@ class SliceParser {
     if (t !== Token.Zero && t !== Token.Integer && t !== Token.Fraction && t !== Token.Exponent)
       throw new SyntaxError('Incomplete number');
     this.token = Token.None;
-    this.complete(text, end);
+    this.complete(text, end, true);
   }
+}
+
+function isDigit(code: number): boolean {
+  return code >= 48 && code <= 57;
 }
 
 // Only catch boundary guesses. A listener's SyntaxError must propagate

@@ -344,6 +344,56 @@ describe('selectValues', () => {
   });
 });
 
+describe('incremental numbers', () => {
+  test('preserves rounding, signed zero and exponent extremes across every byte boundary', () => {
+    const numbers = [
+      '-0',
+      '-0.0E+10',
+      '0.025e-003',
+      '123456789012345678901234567890',
+      '-1.2e+35',
+      '5e-324',
+      '-1e-999',
+      '1.7976931348623157e308',
+      '1e400',
+      '9007199254740993',
+    ];
+    for (const raw of numbers) {
+      const values: JsonValue[] = [];
+      const parser = selectValues([], (value) => values.push(value), raw.length);
+      const bytes = encoder.encode(raw);
+      for (let i = 0; i <= bytes.length; i++) {
+        parser.onChunk(bytes.subarray(0, i));
+        parser.onChunk(bytes.subarray(i));
+        expect(values).toHaveLength(0);
+        parser.onDone();
+        expect(values.pop()).toBe(JSON.parse(raw));
+      }
+    }
+    const values: JsonValue[] = [];
+    const json = '[' + numbers.join(',') + ']';
+    const parser = selectValues([EACH], (v) => values.push(v), { maxWindowBytes: 3 });
+    parser.onChunk(encoder.encode(json));
+    parser.onDone();
+    expect(values).toStrictEqual(JSON.parse(json));
+  });
+
+  test('rejects invalid number syntax in selected and skipped arrays', () => {
+    for (const invalid of ['00', '-01', '+1', '0x1', '1.', '.02', '1.e2', '10E', '2e-', '2E+.1', '1e02e3', '--1']) {
+      const bytes = encoder.encode('[1234,-0.25,2E-3,' + invalid + ',45]');
+      for (const selector of [[EACH], ['missing']] as const) {
+        for (const maxWindowBytes of [1, 2, 7, 64]) {
+          const parser = selectValues(selector, () => {}, { maxWindowBytes });
+          expect(() => {
+            parser.onChunk(bytes);
+            parser.onDone();
+          }).toThrow(SyntaxError);
+        }
+      }
+    }
+  });
+});
+
 describe('split array elements', () => {
   const prefix = '{"items":[' + '{"id":0},'.repeat(80);
   const tail = ',{"id":2}'.repeat(80) + ']}';
