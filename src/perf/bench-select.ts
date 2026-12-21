@@ -56,6 +56,8 @@ function cases(): Record<string, string[]> {
       'scan-mixed': ['id'],
       'scan-keys': ['id'],
       'scan-literals': ['rows'],
+      'scan-strings': ['rows'],
+      'scan-arrays': ['rows'],
       'number-heavy': ['rows'],
       'string-heavy': ['id'],
     };
@@ -175,6 +177,11 @@ function input(name: string) {
     );
   } else if (name === 'scan-literals') {
     json = '[' + 'true,null,false,'.repeat(80_000) + 'true]';
+  } else if (name === 'scan-strings') {
+    json = JSON.stringify(Array.from({ length: 200_000 }, (_, i) => 'a,' + (i % 10_000)));
+  } else if (name === 'scan-arrays') {
+    // The same comma and opening bracket separate inner and outer arrays.
+    json = '[' + '[[0,1,2],[3,4,5],[6,7,8]],'.repeat(40_000) + '[]]';
   } else if (name.startsWith('split-')) {
     // The long fields each occupy 90,000 bytes inside the JSON quotes.
     const short = name === 'split-short';

@@ -466,6 +466,45 @@ describe('skipped array items', () => {
   });
 });
 
+describe('short windows of selected items', () => {
+  test('keeps nested arrays, quoted commas, escapes and index paths intact', () => {
+    const group = [true, null, 1.2e-20, false, -1, 'x,y],', ',[', '🍓', 'a"b', 'c\\d', [1, 2], { id: 3 }];
+    const rows = [Array<number>(140).fill(0), Array.from({ length: 20 }, () => group).flat(), [1, 2]];
+    const bytes = encoder.encode(JSON.stringify({ rows }));
+    const expected = rows.flatMap((row, i) => row.map((v, j) => [v, 'rows.' + i + '.' + j]));
+    for (const maxWindowBytes of [63, 64, 65, 128, 255, 256, 511, 512]) {
+      const events: Event[] = [];
+      const parser = current(['rows', EACH, EACH], (v, path) => events.push([v, path]), { maxWindowBytes });
+      parser.onChunk(bytes);
+      parser.onDone();
+      expect(events).toStrictEqual(expected);
+    }
+  });
+
+  test('validates the remainder after a run and respects per-match limits', () => {
+    const prefix = '[' + '0,'.repeat(40);
+    for (const invalid of ['01,2]', '1e+,3]', 'false,null,]', '"a\\x",4]', '1 2,3]']) {
+      const parser = selectValues([EACH], () => {});
+      expect(() => parser.onChunk(encoder.encode(prefix + invalid))).toThrow(SyntaxError);
+    }
+    const limited = selectValues([EACH], () => {}, { maxWindowBytes: 128, maxChars: 2 });
+    expect(() => limited.onChunk(encoder.encode(prefix + '123,4]'))).toThrow(RangeError);
+  });
+
+  test('delivers before the array closes and never retries a throwing listener', () => {
+    const values: JsonValue[] = [];
+    const error = new SyntaxError('stop');
+    const parser = selectValues([EACH], (v) => {
+      values.push(v);
+      if (values.length === 44) throw error;
+    });
+    parser.onChunk(encoder.encode('[' + '1,'.repeat(40)));
+    expect(values).toHaveLength(40);
+    expect(() => parser.onChunk(encoder.encode('2,'.repeat(60)))).toThrow(error);
+    expect(values.slice(40)).toStrictEqual([2, 2, 2, 2]);
+  });
+});
+
 describe('split array elements', () => {
   const prefix = '{"items":[' + '{"id":0},'.repeat(80);
   const tail = ',{"id":2}'.repeat(80) + ']}';

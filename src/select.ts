@@ -92,7 +92,7 @@ const STRING_SPECIAL = /["\\\x00-\x1f]/;
 // Match at the current value only. Each item must end in a real comma,
 // so a split number or an escaped string stays with the incremental parser.
 // Limit repetition to bound the regex engine's stack on dense arrays.
-const SKIPPED_ITEMS =
+const PRIMITIVE_ITEMS =
   // oxlint-disable-next-line no-control-regex -- Exclude every unescaped JSON control character.
   /(?:(?:-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null|"[^"\\\x00-\x1f]*"),[ \t\r\n]*){1,128}/y;
 
@@ -277,14 +277,23 @@ class SliceParser {
       if (i < 0) i = text.length;
     }
     // One speculative parse per window keeps work linear on irregular input.
-    let canBatch = this.batchDepth > 0 && text.length >= 512;
+    // In short windows only batch primitives selected by a final EACH.
+    const short = text.length < 512;
+    let canBatch = this.batchDepth > 0 && (!short || (text.length >= 64 && this.batchDepth === this.selector.length));
     if (canBatch && this.skipWindows > 0) {
       this.skipWindows--;
       canBatch = false;
     }
     // A selected array element may already have begun in a previous window.
     // Limit the prefix to the new input length so failed guesses stay linear.
-    if (canBatch && this.open && this.depth === this.batchDepth && this.separator && this.buffered <= text.length) {
+    if (
+      canBatch &&
+      !short &&
+      this.open &&
+      this.depth === this.batchDepth &&
+      this.separator &&
+      this.buffered <= text.length
+    ) {
       const frame = this.frames[this.depth - 1]!;
       const end = text.lastIndexOf(this.separator);
       if (frame.index > 1 && end > 0 && this.buffered + end <= Math.min(this.maxChars, this.windowBytes)) {
@@ -413,7 +422,7 @@ class SliceParser {
               // Emit the first item immediately before attempting a batch.
               if (frame.array && frame.matches && frame.index > 0) {
                 canBatch = false;
-                const end = this.batch(text, i, frame);
+                const end = this.batch(text, i, frame, short);
                 if (end > i) {
                   i = end;
                   this.expect = Expect.Delimiter;
@@ -424,9 +433,9 @@ class SliceParser {
             if (this.depth && c !== '{' && c !== '[') {
               const frame = this.frames[this.depth - 1]!;
               if (frame.array && !frame.matches) {
-                SKIPPED_ITEMS.lastIndex = i;
-                if (SKIPPED_ITEMS.test(text)) {
-                  i = SKIPPED_ITEMS.lastIndex;
+                PRIMITIVE_ITEMS.lastIndex = i;
+                if (PRIMITIVE_ITEMS.test(text)) {
+                  i = PRIMITIVE_ITEMS.lastIndex;
                   this.expect = Expect.Value; // A comma requires another value.
                   continue;
                 }
@@ -461,11 +470,10 @@ class SliceParser {
     }
   }
 
-  private batch(text: string, start: number, frame: Frame): number {
+  private guessBatchEnd(text: string, start: number): number {
     // Use a likely separator (indentation and optionally the first key) as
     // a hint only. The synthetic array must parse from a known value start to
     // a real comma. A guess inside a string or nested object fails atomically.
-    if (text.length - start > this.maxChars) return start;
     let before = start;
     while (before > 0 && start - before < 32 && text.charCodeAt(before - 1) <= 32) before--;
     const c = text[start];
@@ -477,8 +485,13 @@ class SliceParser {
     }
     const sep = ',' + text.slice(before, after);
     this.separator = sep;
-    const end = text.lastIndexOf(sep);
-    if (end - start < 256) return start;
+    return text.lastIndexOf(sep);
+  }
+
+  private batch(text: string, start: number, frame: Frame, short: boolean): number {
+    if (text.length - start > this.maxChars) return start;
+    const end = short ? primitiveBatchEnd(text, start) : this.guessBatchEnd(text, start);
+    if (end - start < (short ? 32 : 256)) return start;
     const key = this.projection?.key;
     const raw = text.slice(start, end);
     if (key !== undefined && raw.includes('\\u')) return start;
@@ -698,6 +711,16 @@ class SliceParser {
 
 function isDigit(code: number): boolean {
   return code >= 48 && code <= 57;
+}
+
+// Avoid costly failed guesses on short windows. Without quotes or brackets,
+// every comma separates items. Otherwise find a complete run of primitives.
+function primitiveBatchEnd(text: string, start: number): number {
+  if (text.length - start < 32 || text[start] === '{' || text[start] === '[') return -1;
+  if (!/["{}[\]]/.test(text)) return text.lastIndexOf(',');
+  PRIMITIVE_ITEMS.lastIndex = start;
+  if (!PRIMITIVE_ITEMS.test(text)) return -1;
+  return text.lastIndexOf(',', PRIMITIVE_ITEMS.lastIndex - 1);
 }
 
 // Only catch boundary guesses. A listener's SyntaxError must propagate
