@@ -509,6 +509,22 @@ describe('split array elements', () => {
   const prefix = '{"items":[' + '{"id":0},'.repeat(80);
   const tail = ',{"id":2}'.repeat(80) + ']}';
 
+  test('treats repeated opening brackets as hints across changing array depths', () => {
+    const rows = Array.from({ length: 150 }, (_, i) => {
+      let value: JsonValue = [i, ',[[', [[i, i + 1], [i + 2]]];
+      for (let j = 0; j < i % 10; j++) value = [value, [i]];
+      return value;
+    });
+    const bytes = encoder.encode(JSON.stringify(rows));
+    for (const maxWindowBytes of [512, 1009, 65536]) {
+      const events: Event[] = [];
+      const parser = current([EACH], (v, path) => events.push([v, path]), { maxWindowBytes });
+      parser.onChunk(bytes);
+      parser.onDone();
+      expect(events).toStrictEqual(rows.map((row, i) => [row, String(i)]));
+    }
+  });
+
   test('keeps fragmented input intact across batch success, fallback and parser reuse', () => {
     const events: Event[] = [];
     const parser = current(['items', EACH], (value, path) => events.push([value, path]));

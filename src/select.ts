@@ -478,7 +478,11 @@ class SliceParser {
     while (before > 0 && start - before < 32 && text.charCodeAt(before - 1) <= 32) before--;
     const c = text[start];
     let after = start;
-    if (c === '{' || c === '[' || c === '"') after++;
+    if (c === '[') {
+      // In arrays of arrays, ",[[" can mark the next row while ",["
+      // often starts a child. Keep the hint short even on deep input.
+      while (after - start < 8 && text[after] === '[') after++;
+    } else if (c === '{' || c === '"') after++;
     if (c === '{' && text[after] === '"') {
       const colon = text.indexOf(':', after);
       if (colon !== -1 && colon - after <= 24) after = colon + 1;
