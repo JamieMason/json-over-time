@@ -608,3 +608,73 @@ pnpm run bench:select 128 9 --scan
 pnpm run bench:select 1024 9 --scan
 pnpm run bench:select 65536 9 --scan
 ```
+
+## v32 short batches and nested arrays, 21 December 2026
+
+### Short batches
+
+Windows of 64–511 decoded UTF-16 code units now qualify for a native
+batch of whole primitive items when the selector ends in `EACH`. The
+first item still goes to the listener immediately. Lowering the threshold
+for all selectors cost time when a guess ended inside a nested value.
+For these short windows we use the final comma only if the window has
+no quotes or brackets. Otherwise we reuse the primitive scanner to find
+a complete run. Property selection and container batching still use the
+512-unit threshold.
+
+Each pair is **v31 / short batches** (`afe4fe6` / `5094a05`). These are
+median callback times in milliseconds for nine timed runs in fresh
+processes on a busy arm64 machine with Node v24.22.3. We used the same
+harness in both orders, with 240,001 booleans and nulls, 200,000 short
+strings containing commas or 200,000 floating-point numbers.
+
+| Chunk  | Order   | Booleans and nulls |       Strings |        Floats |
+| ------ | ------- | -----------------: | ------------: | ------------: |
+| 64 B   | Forward |        9.51 / 6.78 | 19.42 / 16.41 | 20.07 / 20.78 |
+| 64 B   | Reverse |       9.53 / 10.23 | 22.46 / 16.37 | 21.12 / 22.43 |
+| 128 B  | Forward |        9.13 / 5.16 | 18.36 / 12.57 | 17.59 / 13.98 |
+| 128 B  | Reverse |        8.98 / 5.17 | 17.89 / 12.77 | 17.38 / 13.84 |
+| 256 B  | Forward |        8.83 / 4.27 | 17.52 / 11.34 |  16.10 / 9.98 |
+| 256 B  | Reverse |        9.52 / 4.57 | 17.72 / 12.96 | 15.73 / 10.96 |
+| 64 KiB | Forward |        3.25 / 3.35 |   7.79 / 7.78 |   6.58 / 6.52 |
+| 64 KiB | Reverse |        3.28 / 3.19 |   7.91 / 7.97 |   6.41 / 6.59 |
+
+All three cases improved in both orders at 128 and 256 bytes. At 64 bytes
+the float array was slightly slower in both passes. Few complete floats
+fit in a window that small. Large windows showed little change.
+
+### Nested array boundaries
+
+For larger windows the separator hint now includes up to eight consecutive
+opening brackets. For example, `,[[` can distinguish a row from its
+children starting with `,[`. The parser still validates the entire batch
+and falls back to incremental scanning on a failed guess.
+
+We ran `scan-arrays` on 40,000 rows of three inner arrays and a final
+empty array. Each pair is **short batches / longer hint**
+(`5094a05` / `58f2684`) in median milliseconds for 11 timed runs.
+
+| Chunk  |      Forward |      Reverse |
+| ------ | -----------: | -----------: |
+| 512 B  | 12.44 / 5.68 | 12.90 / 5.86 |
+| 1 KiB  | 11.02 / 5.40 | 11.31 / 5.51 |
+| 64 KiB |  9.52 / 5.15 |  9.31 / 4.97 |
+
+These gains depend on repeated nesting. Arrays of flat records do not
+share that pattern. To rerun both workloads with the current selector,
+use the scan suite.
+
+```sh
+pnpm run bench:select 128 9 --scan
+pnpm run bench:select 256 9 --scan
+pnpm run bench:select 1024 11 --scan
+```
+
+### Skipped strings
+
+We also tried switching from character checks to a regular expression
+partway through a skipped string within a window. On 64 KiB chunks,
+switching after 64 characters reduced one synthetic run with long fields
+from 7.89 to 5.94 ms. In the same sweep, selecting the event ID went
+from 56.32 to 58.11 ms. Other cutoffs and smaller chunks gave mixed
+results. We kept the existing search at window boundaries.
