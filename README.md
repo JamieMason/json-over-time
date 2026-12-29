@@ -223,9 +223,21 @@ and anything your listener retains.
 For the original event stream, use `jsonOverTime(listener)` or omit the
 selector from `fromFetch` or `fromStream`. This mode emits descendants before
 their parents, builds the full document and uses null-prototype objects.
+It can truncate strings longer than 65,536 UTF-8 bytes.
 Use an explicit selector for bounded streaming and strict end-of-input checks.
 
 ## Benchmarks
+
+Run `pnpm run bench` in a full Git clone to compare all 32 parser versions.
+Use `pnpm run bench --list` to see the versions and workloads, or
+`pnpm run bench --verify` to check every value and path without timing.
+
+The [comparison](BENCHMARKS.md#comparing-all-versions) reports throughput,
+time to first result and peak memory. Versions with identical callback
+parsers share a row. Native `JSON.parse` appears separately because it
+needs the complete document.
+
+### Stream delivery
 
 Run `pnpm run bench:streams` to compare callbacks, individual events and
 batches with and without paths. It measures stream delivery through an in-memory response,
@@ -236,6 +248,8 @@ Add `--burst 8` to deliver eight chunks per event loop turn.
 Use `pnpm run bench:streams 65536 9 --windows 65536` to compare fixed
 and adaptive delivery with the same byte ceiling. Add `--reverse` to
 repeat in the opposite order.
+
+### Selection
 
 Run `pnpm run bench:select` for the selection benchmarks. To change chunk
 size and the number of timed runs, use e.g. `pnpm run bench:select 16384 15`.
@@ -276,6 +290,4 @@ before the last chunk (or with the complete native result live). Heap deltas
 exclude input bytes, external buffers and transient allocations. They can
 fluctuate around zero and do not measure peak memory.
 
-`pnpm run bench` still compares the historical all-events implementations.
-
-See [benchmark results and tradeoffs](BENCHMARKS.md) for the first comparison.
+See [benchmark results and tradeoffs](BENCHMARKS.md) for previous experiments.

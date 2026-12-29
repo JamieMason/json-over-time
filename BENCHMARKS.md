@@ -1,5 +1,52 @@
 # Streaming selection benchmarks
 
+## Comparing all versions
+
+Run `pnpm run bench` on a quiet machine with Node 24.9 or later and a full
+Git clone. Use `pnpm run bench --list` to see the versions, selections and
+chunk sizes. Run `pnpm run bench --verify` to check the outputs without
+collecting timings.
+
+The [runner](src/perf/bench.ts) compares 32 numbered versions across ten
+workloads. Each gets the same input bytes and delivers the same values
+and paths. The original parsers emit every descendant, so their timings
+include filtering the events. Selectors request whole array elements or
+one property per element. The native reference decodes and parses the
+whole document before delivering results.
+
+- v00 to v19 come from the [attempt registry](src/attempts/registry.ts).
+  Number 15 was a profiling exercise. The split string workload uses
+  65,536 bytes per string, the largest all 19 implementations handle.
+- v20 has its own [source file](src/attempts/v20-native-slices.ts).
+- The runner builds v21 to v32 from [pinned Git revisions](src/perf/lib/versions.ts)
+  in a temporary directory. v21 and v22 share a row, as do v23 and v24.
+  Only Web Stream delivery changed between each pair. The current parser
+  gets a separate row whenever its source differs from all snapshots.
+
+Each parser and workload runs in a fresh Node process with three warmups
+and seven timed runs. Timing includes parser creation, chunk views and
+callback delivery. A separate pass checks the values, paths, order and
+count against `JSON.parse`. A failed check excludes that parser from the
+ranking. Missing revisions and failed checks make the command exit with
+a non-zero status.
+
+Each workload column shows median milliseconds per document. The ranking
+uses the geometric mean of the ten median throughputs in MB/s, giving
+each workload equal weight. The last two columns show the highest median
+time to first result and highest process peak RSS across workloads.
+The runner records peak RSS after the first warmup. It includes Node and
+the input bytes, before the runner builds the reference document.
+
+The runner alternates version order between workloads. Repeat in the
+opposite order to see whether the ranking holds. Use an odd number of
+runs. The JSON report includes individual timings for each workload.
+
+```sh
+pnpm run bench --runs 11
+pnpm run bench --runs 11 --reverse
+pnpm --silent run bench --json > comparison.json
+```
+
 ## 20 December 2026
 
 Exploratory results on a busy arm64 machine running Node v24.22.3. The

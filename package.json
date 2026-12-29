@@ -11,7 +11,7 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "scripts": {
-    "bench": "yarn build && node dist/perf/bench.js",
+    "bench": "tsc --project . && node dist/perf/bench.js",
     "bench:isolated": "yarn build && scripts/bench-isolated.sh",
     "bench:select": "tsc --project . && node --expose-gc dist/perf/bench-select.js",
     "bench:streams": "tsc --project . && node dist/perf/bench-streams.js",
@@ -30,10 +30,8 @@
     "type-fest": "6.0.3"
   },
   "devDependencies": {
-    "@types/benchmark": "2.1.5",
     "@types/node": "26.6.12",
     "@vitest/coverage-v8": "5.1.2",
-    "benchmark": "2.1.4",
     "deoptigate": "0.7.1",
     "fast-check": "5.0.1",
     "oxfmt": "0.83.0",

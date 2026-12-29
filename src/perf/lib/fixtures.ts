@@ -70,3 +70,65 @@ export function getFixture(name: string): Fixture {
   if (!f) throw new Error(`Unknown fixture: ${name}. Known: ${fixtures.map((x) => x.name).join(', ')}`);
   return f;
 }
+
+export function getSelectionFixture(name: string) {
+  let json: string;
+  if (name === 'scan-floats' || name === 'scan-mixed') {
+    // Each skipped array exceeds a default window, so a native batch
+    // of whole records cannot hide the cost of reaching the ID.
+    const data =
+      name === 'scan-floats'
+        ? Array.from({ length: 10_000 }, (_, i) => Math.sin(i))
+        : Array.from({ length: 4000 }, () => [null, true, -0.35, false, 'a,b', 1e-8]).flat();
+    json = JSON.stringify(Array.from({ length: 20 }, (_, id) => ({ data, id })));
+  } else if (name === 'scan-keys') {
+    // Both levels contain the requested key. The parser must distinguish them.
+    json = JSON.stringify(
+      Array.from({ length: 50_000 }, (_, id) => ({
+        kind: 'abc',
+        id,
+        active: id % 2 === 0,
+        nested: { id: id + 1, extra: 5555 },
+      })),
+    );
+  } else if (name === 'scan-literals') {
+    json = '[' + 'true,null,false,'.repeat(80_000) + 'true]';
+  } else if (name === 'scan-strings') {
+    json = JSON.stringify(Array.from({ length: 200_000 }, (_, i) => 'a,' + (i % 10_000)));
+  } else if (name === 'scan-arrays') {
+    // The same comma and opening bracket separate inner and outer arrays.
+    json = '[' + '[[0,1,2],[3,4,5],[6,7,8]],'.repeat(40_000) + '[]]';
+  } else if (name === 'split-64k') {
+    // The all-events versions each have a fixed 65,536-byte string buffer.
+    const text = 'a'.repeat(65536);
+    json = JSON.stringify(Array.from({ length: 128 }, (_, id) => ({ id, text })));
+  } else if (name.startsWith('split-')) {
+    // The long fields each occupy 90,000 bytes inside the JSON quotes.
+    const short = name === 'split-short';
+    const text = name === 'split-escaped' ? ('a'.repeat(994) + '"\\\n').repeat(90) : 'a'.repeat(short ? 95 : 90_000);
+    json = JSON.stringify(Array.from({ length: short ? 65_536 : 90 }, (_, id) => ({ id, text })));
+  } else if (name.startsWith('utf8-')) {
+    // Both strings occupy 36 UTF-8 bytes. Keep record boundaries identical.
+    const ascii = 'abcdefghijklmnopqrstuvwxyz0123456789';
+    const unicode = '🪴日本é'.repeat(3);
+    json = JSON.stringify(
+      Array.from({ length: 4096 }, (_, id) => ({
+        id,
+        text: name === 'utf8-unicode' || (name === 'utf8-mixed' && id % 8 === 0) ? unicode : ascii,
+      })),
+    );
+  } else if (name === 'nested-once') {
+    // The first row is always scanned individually. Put a nested key in
+    // the second row to force a fallback in the first native batch.
+    json =
+      '[\n  {"payload":0},\n  {\n    "payload":1,"child":{"payload":2}},' + getFixture('string-heavy').json.slice(1);
+  } else if (name === 'compact') {
+    json = JSON.stringify(
+      Array.from({ length: 100_000 }, (_, id) => ({ id, actor: id + 10, repo: id + 20, payload: false })),
+    );
+  } else if (name === 'short-key' || name === 'matching-value') {
+    const value = name === 'short-key' ? 'y' : 'x';
+    json = JSON.stringify(Array.from({ length: 100_000 }, (_, x) => ({ x, value, other: x, name: 'abcdef' })));
+  } else return getFixture(name);
+  return { bytes: enc.encode(json), json };
+}
