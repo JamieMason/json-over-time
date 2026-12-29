@@ -12,6 +12,7 @@
   "types": "./dist/index.d.ts",
   "scripts": {
     "bench": "tsc --project . && node dist/perf/bench.js",
+    "bench:files": "tsc --project benchmarks/file-stream && node dist/benchmarks/file-stream/bench.js",
     "bench:isolated": "yarn build && scripts/bench-isolated.sh",
     "bench:select": "tsc --project . && node --expose-gc dist/perf/bench-select.js",
     "bench:streams": "tsc --project . && node dist/perf/bench-streams.js",
