@@ -33,18 +33,22 @@
     "profile": "pnpm run build:tools && node build/scripts/profile-deopts.js",
     "profile:cpu": "pnpm run build:tools && scripts/profile-cpu.sh",
     "profile:heap": "pnpm run build:tools && scripts/profile-heap.sh",
+    "release": "release-it",
+    "release:preview": "release-it --dry-run --ci --no-github --no-git.requireBranch --no-git.requireUpstream",
     "test": "vitest run"
   },
   "dependencies": {
     "type-fest": "6.0.3"
   },
   "devDependencies": {
+    "@release-it/conventional-changelog": "12.0.2",
     "@types/node": "26.6.12",
     "@vitest/coverage-v8": "5.1.2",
     "deoptigate": "0.7.1",
     "fast-check": "5.0.1",
     "oxfmt": "0.83.0",
     "oxlint": "1.98.0",
+    "release-it": "21.3.0",
     "typescript": "7.1.2",
     "vite": "8.4.4",
     "vitest": "5.1.2"
