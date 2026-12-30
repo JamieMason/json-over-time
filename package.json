@@ -1,6 +1,6 @@
 {
   "name": "json-over-time",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "description": "Parse JSON in chunks",
   "homepage": "https://github.com/JamieMason/json-over-time#readme",
   "bugs": "https://github.com/JamieMason/json-over-time/issues",
