@@ -17,6 +17,9 @@ The benchmark uses a local `Response` and needs no HTTP server.
 The default command reads 10 MB and 100 MB files in 65,536-byte chunks.
 It tries each file at full speed and at 25 MB/s. Each case runs three times.
 
+Use `pnpm run bench:suite` to repeat the [published measurements](../../BENCHMARKS.md#file-streaming)
+for files up to 1 GB. This also measures parser throughput in memory.
+
 ```sh
 pnpm run bench:files
 pnpm run bench:files --sizes 100,500,1000 --rates unlimited,10,100

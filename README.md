@@ -3,6 +3,8 @@
 Stream values from a UTF-8 JSON document as bytes arrive. For a large array,
 select one element at a time so the parser can release each result as you go.
 
+[Benchmarks](#benchmarks) · [Selectors](#choosing-a-selector) · [Values](#values-without-paths) · [Batches](#receiving-batches) · [Input windows](#tuning-input-windows) · [Callbacks](#feeding-chunks-directly)
+
 ```ts
 import { EACH, fromFetch } from 'json-over-time';
 
@@ -20,11 +22,35 @@ one input window and hold the current chunk while the consumer catches up.
 Every API takes a [selector](#choosing-a-selector). Use `[EACH]` to stream
 the elements of an array or `[]` to receive the complete document once.
 
+## Benchmarks
+
+With `json-over-time`, you can process complete events while the response
+is still arriving. `response.json()` returns the array once it has read
+and parsed the whole response.
+
+We streamed a 100 MB file at 25 MB/s through a local `Response`. Both
+methods checked all 43,481 event IDs in order. The streaming reader used
+`valueBatchesFromStream(response.body, [EACH])`.
+
+| Method            | First event | All events checked | Peak memory |
+| ----------------- | ----------: | -----------------: | ----------: |
+| `json-over-time`  |     3.48 ms |        4,001.07 ms |  108.44 MiB |
+| `response.json()` | 4,179.08 ms |        4,181.63 ms |  614.97 MiB |
+
+These are medians of nine runs on Node 26.13.1 on an Apple M5 Pro.
+Peak memory covers the entire Node process. The file reader simulates
+bandwidth without network latency.
+
+The current parser (v32) achieved a geometric mean of 457.6 MB/s across
+ten separate in-memory workloads. See the [full results](BENCHMARKS.md)
+for files up to 1 GB and the breakdown by workload. Run
+`pnpm run bench:suite` to repeat both benchmarks.
+
 ## Values without paths
 
 When you only need the data, use the values-only APIs. They skip building
-path strings and `[value, path]` pairs. The same
-selection rules, size limit and error handling apply.
+path strings and `[value, path]` pairs. The same selection rules, size
+limit and error handling apply.
 
 | Delivery                         | With paths          | Values only              |
 | -------------------------------- | ------------------- | ------------------------ |
