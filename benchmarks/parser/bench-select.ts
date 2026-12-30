@@ -4,9 +4,9 @@ import { spawnSync } from 'node:child_process';
 import type { JsonObject, JsonValue } from 'type-fest';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { pick, selectJson, type JsonListener, type JsonParser } from '../index.js';
-import { getSelectionFixture } from './lib/fixtures.js';
-import { checkOutput, median } from './lib/workloads.js';
+import { pick, selectJson, type JsonListener, type JsonParser } from '../../src/index.js';
+import { getSelectionFixture } from './fixtures.js';
+import { checkOutput, median } from './workloads.js';
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,

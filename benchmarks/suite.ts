@@ -46,7 +46,7 @@ const parserPasses: ParserPass[] = [];
 const filePasses: FilePass[] = [];
 for (let pass = 1; pass <= passes; pass++) {
   console.error(`Pass ${pass} of ${passes}`);
-  const parser: ParserPass = run('../perf/bench.js', 'parser', pass, ['--runs', String(parserRuns)]);
+  const parser: ParserPass = run('parser/bench.js', 'parser', pass, ['--runs', String(parserRuns)]);
   console.error(`Geometric mean ${parser.mbPerSecond.toFixed(1)} MB/s`);
   parserPasses.push(parser);
   filePasses.push(

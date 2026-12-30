@@ -1,6 +1,5 @@
 // Usage: pnpm run bench:streams [chunk bytes] [odd number of timed runs] [--coalesce] [--burst N] [--windows bytes] [--reverse]
 import { spawnSync } from 'node:child_process';
-import { readInput } from './lib/input.js';
 import { setImmediate } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -12,8 +11,9 @@ import {
   selectJson,
   selectValues,
   type Selector,
-} from '../index.js';
-import { windowLimit } from '../select.js';
+} from '../../src/index.js';
+import { windowLimit } from '../../src/select.js';
+import { readInput } from './input.js';
 
 const { values: flags, positionals } = parseArgs({
   allowPositionals: true,
@@ -41,7 +41,7 @@ if (!Number.isSafeInteger(chunkSize) || chunkSize < 1 || !Number.isSafeInteger(r
 
 if (!fixture) {
   // Generate fixtures and count expected matches outside the measured processes.
-  const { fixtures } = await import('./lib/fixtures.js');
+  const { fixtures } = await import('./fixtures.js');
   console.log(`${process.version} ${process.arch}, ${chunkSize}-byte chunks, ${runs} timed runs per process`);
   if (maxWindowBytes) console.log(`Fixed and adaptive streams, ${maxWindowBytes}-byte ceiling`);
   if (flags.burst) console.log(`Chunks per event loop turn: ${burst}`);
@@ -91,7 +91,7 @@ function deliveryModes() {
     : ['callback', 'value-callback', ...streams];
 }
 
-function* fixturesForRun(fixtures: import('./lib/fixtures.js').Fixture[]) {
+function* fixturesForRun(fixtures: import('./fixtures.js').Fixture[]) {
   yield* fixtures;
   if (!maxWindowBytes) return;
   // Exercise both ends of the distribution without retaining each synthetic

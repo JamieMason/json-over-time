@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { geometricMean, workloads, type Measurement, type Workload } from './lib/workloads.js';
+import { geometricMean, workloads, type Measurement, type Workload } from './workloads.js';
 
 const { values } = parseArgs({
   options: {
@@ -25,8 +25,8 @@ if (values.list) {
 }
 
 async function benchmark() {
-  const worker = fileURLToPath(new URL('bench-worker.js', import.meta.url));
-  const { getSelectionFixture } = await import('./lib/fixtures.js');
+  const worker = fileURLToPath(new URL('worker.js', import.meta.url));
+  const { getSelectionFixture } = await import('./fixtures.js');
   const results: (Workload & Measurement)[] = [];
   console.error(`${process.version} ${process.arch}, ${workloads.length} workloads`);
   console.error(values.verify ? 'Checking values and paths without timing' : `3 warmups, ${runs} timed runs per case`);

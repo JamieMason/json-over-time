@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
-import type { JsonValue } from '../index.js';
-import { checkOutput, createRunner, findWorkload, geometricMean, median, workloads } from './lib/workloads.js';
+import type { JsonValue } from '../../src/index.js';
+import { checkOutput, createRunner, findWorkload, geometricMean, median, workloads } from './workloads.js';
 
 test('the workloads deliver whole items or direct fields across chunk boundaries', () => {
   const json = '[{"id":1,"child":{"id":2}},{"child":{"id":3},"id":"🌱"}]';

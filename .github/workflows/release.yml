@@ -32,7 +32,6 @@ jobs:
           fi
       - run: pnpm run fmt:check
       - run: pnpm run lint
-      - run: pnpm run build
       - run: pnpm test
       - run: pnpm pack --out package.tgz
       - name: Load the packaged library and check its type declarations

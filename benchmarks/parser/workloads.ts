@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { JsonObject } from 'type-fest';
-import { selectJson, type JsonListener, type JsonValue } from '../../index.js';
+import { selectJson, type JsonListener, type JsonValue } from '../../src/index.js';
 
 export interface Workload {
   name: string;

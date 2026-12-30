@@ -1,5 +1,5 @@
-import { median, type Measurement, type Workload } from '../src/perf/lib/workloads.js';
 import { medians, type Method, type Rate, type Sample } from './file-stream/measure.js';
+import { median, type Measurement, type Workload } from './parser/workloads.js';
 
 export interface ParserPass {
   mbPerSecond: number;

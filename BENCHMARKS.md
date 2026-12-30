@@ -19,6 +19,9 @@ From the repository root, run `pnpm install` and then `pnpm run bench:suite`.
 Use Node 26 to match these results. Allow about 20 minutes, 1 GB of
 temporary disk space and several GB of free memory.
 
+Each command runs `pnpm run build:tools` first. It compiles the tools and
+the current library source into `build/`, leaving `dist/` for the npm package.
+
 | Command                        | What it measures                                                                          |
 | ------------------------------ | ----------------------------------------------------------------------------------------- |
 | `pnpm run bench:suite`         | Three passes over the ten parser workloads and the full file comparison                   |
@@ -155,5 +158,6 @@ also samples the change in live JavaScript heap just before the final
 chunk. This excludes external buffers and can fluctuate around zero.
 
 To profile one workload, pass its name and a duration in milliseconds.
-For example, `pnpm run profile:cpu events 5000` and
+`pnpm run profile events 5000` opens the report in Deoptigate.
+`pnpm run profile:cpu events 5000` and
 `pnpm run profile:heap events 5000` write profiles under `logs/profiles/`.

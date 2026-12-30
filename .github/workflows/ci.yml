@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   checks:
-    name: Formatting and lint
+    name: Formatting, lint and development tools
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -24,6 +24,9 @@ jobs:
       - uses: ./.github/actions/setup-node
       - run: pnpm run fmt:check
       - run: pnpm run lint
+      - run: pnpm run build:tools
+      - name: Check the tools build leaves dist untouched
+        run: test ! -e dist
 
   test:
     name: Node.js ${{ matrix.node }} on ${{ matrix.os }}

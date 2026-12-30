@@ -78,9 +78,12 @@ typings/
 # Next.js build output
 .next
 
+# Compiled library and development tools
+dist
+/build/
+
 # Nuxt.js build / generate output
 .nuxt
-dist
 
 # Gatsby files
 .cache/

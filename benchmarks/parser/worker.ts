@@ -1,7 +1,7 @@
 // Keep fixture generation and the reference document out of the measurements.
-import type { JsonValue } from '../index.js';
-import { readInput } from './lib/input.js';
-import { checkOutput, createRunner, findWorkload, median, type Measurement } from './lib/workloads.js';
+import type { JsonValue } from '../../src/index.js';
+import { readInput } from './input.js';
+import { checkOutput, createRunner, findWorkload, median, type Measurement } from './workloads.js';
 
 const [name, length, runs] = process.argv.slice(2);
 const workload = findWorkload(name!);

@@ -1,5 +1,5 @@
-import { getSelectionFixture } from './lib/fixtures.js';
-import { createRunner, findWorkload } from './lib/workloads.js';
+import { getSelectionFixture } from '../benchmarks/parser/fixtures.js';
+import { createRunner, findWorkload } from '../benchmarks/parser/workloads.js';
 
 // Profile the same selector and chunk boundaries as the throughput benchmark.
 const workload = findWorkload(process.argv[2] ?? 'events');

@@ -11,28 +11,28 @@
     "url": "git+https://github.com/JamieMason/json-over-time.git"
   },
   "files": [
-    "dist/index.*",
-    "dist/select.*",
-    "dist/utf8.*",
-    "dist/web-streams.*"
+    "dist"
   ],
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "scripts": {
-    "bench": "tsc --project . && node dist/perf/bench.js",
-    "bench:files": "tsc --project benchmarks && node dist/benchmarks/file-stream/bench.js",
-    "bench:select": "tsc --project . && node --expose-gc dist/perf/bench-select.js",
-    "bench:streams": "tsc --project . && node dist/perf/bench-streams.js",
-    "bench:suite": "tsc --project . && tsc --project benchmarks && node dist/benchmarks/suite.js",
+    "bench": "pnpm run build:tools && node build/benchmarks/parser/bench.js",
+    "bench:files": "pnpm run build:tools && node build/benchmarks/file-stream/bench.js",
+    "bench:select": "pnpm run build:tools && node --expose-gc build/benchmarks/parser/bench-select.js",
+    "bench:streams": "pnpm run build:tools && node build/benchmarks/parser/bench-streams.js",
+    "bench:suite": "pnpm run build:tools && node build/benchmarks/suite.js",
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc --project .",
+    "build:tools": "tsc --project tsconfig.tools.json",
+    "example:fetch": "pnpm run build:tools && node build/examples/from-fetch.js",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
-    "profile": "tsc --project . && deoptigate -- node dist/perf/profile.js",
-    "profile:cpu": "tsc --project . && scripts/profile-cpu.sh",
-    "profile:heap": "tsc --project . && scripts/profile-heap.sh",
+    "prepack": "pnpm run build",
+    "profile": "pnpm run build:tools && node build/scripts/profile-deopts.js",
+    "profile:cpu": "pnpm run build:tools && scripts/profile-cpu.sh",
+    "profile:heap": "pnpm run build:tools && scripts/profile-heap.sh",
     "test": "vitest run"
   },
   "dependencies": {
