@@ -1,0 +1,16 @@
+name: Set up Node.js
+description: Install Node.js, the project's pinned pnpm and dependencies from the lockfile
+
+inputs:
+  node-version:
+    description: Node.js version to install
+    default: '24'
+
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+      with:
+        runtime: node@${{ inputs.node-version }}
+        cache: true
+        require-lockfile: true

@@ -1,0 +1,37 @@
+name: Benchmark
+
+on:
+  push:
+    branches: [dev]
+  pull_request:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmark-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+        with:
+          node-version: 26
+      - run: pnpm run bench:suite --quick
+        if: github.event_name != 'workflow_dispatch'
+      - run: pnpm run bench:suite
+        if: github.event_name == 'workflow_dispatch'
+      - name: Show results in the job summary
+        run: cat logs/bench-*/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmark-results
+          path: logs/bench-*/*
+          if-no-files-found: error

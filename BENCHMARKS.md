@@ -31,6 +31,11 @@ On the second pass it reverses the workload order and starts with the
 other file reader. Each invocation creates a directory under `logs/` with
 the raw JSON for each pass, `summary.json` and `summary.md`.
 
+GitHub Actions runs the quick suite on pushes and pull requests to `dev`.
+To run the full suite, choose **Actions → Benchmark → Run workflow**.
+Both runs use Node 26. The job summary shows the results, and the
+`benchmark-results` artefact includes the raw data.
+
 ## File streaming
 
 Both readers start with the same local `Response`. `response.json()`
