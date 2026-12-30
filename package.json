@@ -6,7 +6,16 @@
   "bugs": "https://github.com/JamieMason/json-over-time/issues",
   "license": "MIT",
   "author": "Jamie Mason <jamie@foldleft.io> (https://github.com/JamieMason)",
-  "repository": "JamieMason/json-over-time.git",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JamieMason/json-over-time.git"
+  },
+  "files": [
+    "dist/index.*",
+    "dist/select.*",
+    "dist/utf8.*",
+    "dist/web-streams.*"
+  ],
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -16,7 +25,7 @@
     "bench:select": "tsc --project . && node --expose-gc dist/perf/bench-select.js",
     "bench:streams": "tsc --project . && node dist/perf/bench-streams.js",
     "bench:suite": "tsc --project . && tsc --project benchmarks && node dist/benchmarks/suite.js",
-    "build": "rm -rf ./dist && tsc --project .",
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc --project .",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
     "lint": "oxlint",
@@ -39,5 +48,6 @@
     "typescript": "7.1.2",
     "vite": "8.4.4",
     "vitest": "5.1.2"
-  }
+  },
+  "packageManager": "pnpm@12.30.1"
 }
