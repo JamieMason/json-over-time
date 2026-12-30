@@ -1,50 +1,65 @@
 # json-over-time
 
-Stream values from a UTF-8 JSON document as bytes arrive. For a large array,
-select one element at a time so the parser can release each result as you go.
-
-[Benchmarks](#benchmarks) · [Selectors](#choosing-a-selector) · [Values](#values-without-paths) · [Batches](#receiving-batches) · [Input windows](#tuning-input-windows) · [Callbacks](#feeding-chunks-directly)
+Process records from a JSON array as they arrive, or stream just the
+fields you need.
 
 ```ts
-import { EACH, fromFetch } from 'json-over-time';
+import { EACH, valuesFromFetch } from 'json-over-time';
 
-const events = await fromFetch(fetch('/events.json'), [EACH, 'actor']);
-for await (const [actor, path] of events) {
-  console.log(path, actor); // 0.actor, 1.actor, ...
+const logins = await valuesFromFetch(fetch('/events.json'), [EACH, 'actor', 'login']);
+for await (const login of logins) {
+  console.log(login);
 }
 ```
 
-Pass a `ReadableStream<Uint8Array>` directly to `fromStream(source, selector)`
-if you already have the bytes. Both adapters read on demand. Cancelling the
-output stream cancels the source. The adapters can queue the events from
-one input window and hold the current chunk while the consumer catches up.
-
-Every API takes a [selector](#choosing-a-selector). Use `[EACH]` to stream
-the elements of an array or `[]` to receive the complete document once.
+You can display the first actor's login while the rest of the response
+downloads. Change the selector to `[EACH]` to receive each complete event.
 
 ## Benchmarks
 
-With `json-over-time`, you can process complete events while the response
-is still arriving. `response.json()` returns the array once it has read
-and parsed the whole response.
-
-We streamed a 100 MB file at 25 MB/s through a local `Response`. Both
-methods checked all 43,481 event IDs in order. The streaming reader used
-`valueBatchesFromStream(response.body, [EACH])`.
+We streamed a 100 MB file at 25 MB/s through a local `Response`.
+`json-over-time` delivered the first event **over four seconds earlier**
+than `response.json()`. Peak memory for the Node process was **82% lower**.
 
 | Method            | First event | All events checked | Peak memory |
 | ----------------- | ----------: | -----------------: | ----------: |
 | `json-over-time`  |     3.48 ms |        4,001.07 ms |  108.44 MiB |
 | `response.json()` | 4,179.08 ms |        4,181.63 ms |  614.97 MiB |
 
-These are medians of nine runs on Node 26.13.1 on an Apple M5 Pro.
-Peak memory covers the entire Node process. The file reader simulates
-bandwidth without network latency.
+Both readers checked all 43,481 event IDs in order. The benchmark used
+`valueBatchesFromStream(response.body, [EACH])` to read complete events
+in batches. The file reader simulated bandwidth without network latency.
 
-The current parser (v32) achieved a geometric mean of 457.6 MB/s across
-ten separate in-memory workloads. See the [full results](BENCHMARKS.md)
-for files up to 1 GB and the breakdown by workload. Run
-`pnpm run bench:suite` to repeat both benchmarks.
+These are medians of nine runs on Node 26.13.1 on an Apple M5 Pro.
+Across ten separate in-memory workloads, v32 recorded a geometric mean
+of 457.6 MB/s. See the [full results](BENCHMARKS.md) for files up to
+1 GB or run `pnpm run bench:suite` to repeat the measurements.
+
+[Selectors](#choosing-a-selector) · [Picking fields](#picking-several-properties) · [Values](#values-without-paths) · [Batches](#receiving-batches) · [Callbacks](#feeding-chunks-directly) · [Input windows](#tuning-input-windows)
+
+## Choosing a selector
+
+Every parser takes a selector. Strings match literal object keys.
+`EACH` matches array elements.
+
+| Selector                              | What you receive                                                           |
+| ------------------------------------- | -------------------------------------------------------------------------- |
+| `[EACH]`                              | Every element of a top-level array                                         |
+| `['items', EACH]`                     | Each element of the root object's `items` array                            |
+| `[EACH, 'actor', 'login']`            | Each event's actor login                                                   |
+| `['items', EACH, pick('id', 'name')]` | One object with the requested fields per object in `items`                 |
+| `['data.v1', 'items', EACH, EACH]`    | Elements of nested arrays under the literal key `data.v1` and then `items` |
+| `[]`                                  | One complete root value, subject to the match size limit                   |
+
+The parser skips missing properties and delivers explicit `null` values.
+Paths are dot-separated display strings, so keys containing dots or empty
+strings can make them ambiguous. Keep the selector as an array.
+
+A literal key selector delivers each matching occurrence in source order,
+including duplicate keys. Inside a selected object, ordinary `JSON.parse`
+semantics apply, including the last value winning for duplicate keys.
+For compact records where you need most fields, selecting the whole record
+with `[EACH]` and reading those fields in your callback can be faster.
 
 ## Values without paths
 
@@ -78,6 +93,13 @@ for await (const batch of batches) {
 Each match remains one value, including `null` and nested arrays.
 `selectValues(selector, listener)` calls the listener with exactly one
 argument. `selectJson` always supplies the path, regardless of listener arity.
+
+If you already have a `ReadableStream<Uint8Array>`, pass it to
+`valuesFromStream(source, selector)`. Use `fromStream(source, selector)`
+to receive `[value, path]` pairs. Both adapters read on demand.
+Cancelling the output stream cancels the source. While the consumer
+catches up, the adapter can hold the current chunk and queue matches
+from one input window.
 
 ## Receiving batches
 
@@ -186,31 +208,10 @@ each occurrence of a duplicate. The parser can skip a much larger sibling.
 It holds the picked fields for the current object until delivery. Native
 batches can temporarily materialise other fields within a window.
 
-## Choosing a selector
-
-| Selector                              | What the listener receives                                                 |
-| ------------------------------------- | -------------------------------------------------------------------------- |
-| `[EACH]`                              | Every element of a top-level array                                         |
-| `['items', EACH]`                     | Each element of the root object's `items` array                            |
-| `[EACH, 'actor', 'login']`            | Each event's actor login                                                   |
-| `['items', EACH, pick('id', 'name')]` | One object with the requested fields per object in `items`                 |
-| `['data.v1', 'items', EACH, EACH]`    | Elements of nested arrays under the literal key `data.v1` and then `items` |
-| `[]`                                  | One complete root value, subject to the match size limit                   |
-
-Strings match literal object keys. `EACH` matches array elements. Missing
-properties produce no event. A selected `null` does produce an event. Paths
-are dot-separated display strings, so keys containing dots or empty strings
-can make them ambiguous. Keep the selector as an array.
-
-A literal key selector delivers each matching occurrence in source order,
-including duplicate keys. Inside a selected object, ordinary `JSON.parse`
-semantics apply, including the last value winning for duplicate keys.
-For compact records where you need most fields, selecting the whole record
-with `[EACH]` and reading those fields in your callback can be faster.
-
 ## Feeding chunks directly
 
-Use the synchronous callback API for the lowest overhead.
+Use `selectJson` to feed the parser UTF-8 chunks and receive matches in a
+synchronous callback.
 
 ```ts
 import { createReadStream } from 'node:fs';
