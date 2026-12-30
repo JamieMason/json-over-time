@@ -1,5 +1,4 @@
 export {
-  EACH,
   pick,
   selectJson,
   selectValues,

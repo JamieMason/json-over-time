@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { JsonObject } from 'type-fest';
-import { EACH, selectJson, type JsonListener, type JsonValue } from '../../index.js';
+import { selectJson, type JsonListener, type JsonValue } from '../../index.js';
 
 export interface Workload {
   name: string;
@@ -30,7 +30,7 @@ export function findWorkload(name: string) {
 
 export function createRunner({ field, chunkSize }: Workload, bytes: Uint8Array) {
   return (emit: JsonListener) => {
-    const parser = selectJson(field ? [EACH, field] : [EACH], emit);
+    const parser = selectJson(field ? ['*', field] : ['*'], emit);
     for (let i = 0; i < bytes.length; i += chunkSize) parser.onChunk(bytes.subarray(i, i + chunkSize));
     parser.onDone();
   };

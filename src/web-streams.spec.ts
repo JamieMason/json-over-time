@@ -1,6 +1,5 @@
 import { expect, test } from 'vitest';
 import {
-  EACH,
   batchesFromFetch,
   batchesFromStream,
   fromFetch,
@@ -17,12 +16,12 @@ const encode = (text: string) => new TextEncoder().encode(text);
 
 test('fetch streams selected values, closing and unlocking on completion', async () => {
   const response = new Response('[{"id":1},{"id":2}]');
-  const reader = (await fromFetch(Promise.resolve(response), [EACH, 'id'])).getReader();
+  const reader = (await fromFetch(Promise.resolve(response), ['*', 'id'])).getReader();
   expect((await reader.read()).value).toEqual([1, '0.id']);
   expect((await reader.read()).value).toEqual([2, '1.id']);
   expect((await reader.read()).done).toBe(true);
   expect(response.body?.locked).toBe(false);
-  await expect(fromFetch(Promise.resolve(new Response(null)), [EACH])).rejects.toThrow(/no body/);
+  await expect(fromFetch(Promise.resolve(new Response(null)), ['*'])).rejects.toThrow(/no body/);
 });
 
 test('the empty selector delivers the root once', async () => {
@@ -55,7 +54,7 @@ test('avoids reading ahead and propagates cancellation', async () => {
     },
     { highWaterMark: 0 },
   );
-  const reader = fromStream(source, [EACH]).getReader();
+  const reader = fromStream(source, ['*']).getReader();
   expect(reads).toBe(0);
   expect((await reader.read()).value).toEqual([1, '0']);
   expect((await reader.read()).value).toEqual([2, '1']);
@@ -67,7 +66,7 @@ test('avoids reading ahead and propagates cancellation', async () => {
 
 test('pauses within a large chunk, before a later invalid window', async () => {
   const source = new Response('[1,' + ' '.repeat(70000) + '!]').body!;
-  const reader = fromStream(source, [EACH]).getReader();
+  const reader = fromStream(source, ['*']).getReader();
   expect((await reader.read()).value).toEqual([1, '0']);
   await expect(reader.read()).rejects.toThrow(SyntaxError);
   expect(source.locked).toBe(false);
@@ -95,7 +94,7 @@ test('cancels on parse failure and forwards input errors', async () => {
       reason = r;
     },
   });
-  const reader = fromStream(source, [EACH], 3).getReader();
+  const reader = fromStream(source, ['*'], 3).getReader();
   await expect(reader.read()).rejects.toThrow(RangeError);
   expect(reason).toBeInstanceOf(RangeError);
   expect(source.locked).toBe(false);
@@ -104,13 +103,13 @@ test('cancels on parse failure and forwards input errors', async () => {
       c.error(new Error('network'));
     },
   });
-  await expect(fromStream(broken, [EACH]).getReader().read()).rejects.toThrow('network');
+  await expect(fromStream(broken, ['*']).getReader().read()).rejects.toThrow('network');
   expect(broken.locked).toBe(false);
 });
 
 test('can cancel while waiting for a chunk', async () => {
   const source = new ReadableStream<Uint8Array>();
-  const reader = fromStream(source, [EACH]).getReader();
+  const reader = fromStream(source, ['*']).getReader();
   const pending = reader.read();
   await reader.cancel();
   expect((await pending).done).toBe(true);
@@ -120,7 +119,7 @@ test('can cancel while waiting for a chunk', async () => {
 test('a fetch batch contains the same selected events in source order', async () => {
   const json = '[{"a":null,"a":-0},{},{"a":[1,2]},{"a":"🙂"}]';
   const response = new Response(json);
-  const stream = await batchesFromFetch(Promise.resolve(response), [EACH, 'a']);
+  const stream = await batchesFromFetch(Promise.resolve(response), ['*', 'a']);
   const batches: JsonEvent[][] = [];
   for await (const batch of stream) batches.push(batch);
   expect(batches).toStrictEqual([
@@ -132,7 +131,7 @@ test('a fetch batch contains the same selected events in source order', async ()
     ],
   ]);
   expect(response.body?.locked).toBe(false);
-  await expect(batchesFromFetch(Promise.resolve(new Response(null)), [EACH])).rejects.toThrow(/no body/);
+  await expect(batchesFromFetch(Promise.resolve(new Response(null)), ['*'])).rejects.toThrow(/no body/);
 });
 
 test('batch delivery skips empty windows and completes a number at EOF', async () => {
@@ -146,7 +145,7 @@ test('batch delivery skips empty windows and completes a number at EOF', async (
   expect((await reader.read()).value).toStrictEqual([[-100, '']]);
   expect((await reader.read()).done).toBe(true);
   expect(source.locked).toBe(false);
-  const empty = batchesFromStream(new Response('[{},{}]').body!, [EACH, 'missing']);
+  const empty = batchesFromStream(new Response('[{},{}]').body!, ['*', 'missing']);
   expect((await empty.getReader().read()).done).toBe(true);
 });
 
@@ -165,7 +164,7 @@ test('a batch is delivered without waiting for the next source chunk', async () 
     },
     { highWaterMark: 0 },
   );
-  const reader = batchesFromStream(source, [EACH]).getReader();
+  const reader = batchesFromStream(source, ['*']).getReader();
   expect(reads).toBe(0);
   const first = (await reader.read()).value;
   expect(reads).toBe(1);
@@ -188,7 +187,7 @@ test('bounded windows of one oversized input chunk preserve every event and path
   const rows = Array.from({ length: 6000 }, (_, i) => ({ x: [i, '🍎'.repeat(6)] }));
   const source = new Response(JSON.stringify(rows)).body!;
   const batches: JsonEvent[][] = [];
-  for await (const batch of batchesFromStream(source, [EACH, 'x'])) {
+  for await (const batch of batchesFromStream(source, ['*', 'x'])) {
     expect(batch.length).toBeGreaterThan(0);
     batches.push(batch);
   }
@@ -207,7 +206,7 @@ test('breaking out of a batch stream cancels before parsing the next window', as
       cancelled = true;
     },
   });
-  for await (const batch of batchesFromStream(source, [EACH])) {
+  for await (const batch of batchesFromStream(source, ['*'])) {
     expect(batch).toEqual([
       [1, '0'],
       [2, '1'],
@@ -229,7 +228,7 @@ test('a failing window rejects the batch and cancels the input with the same err
       reason = error;
     },
   });
-  const batches = await batchesFromFetch(Promise.resolve(new Response(source)), [EACH], 3);
+  const batches = await batchesFromFetch(Promise.resolve(new Response(source)), ['*'], 3);
   const reader = batches.getReader();
   expect((await reader.read()).value).toEqual([
     [1, '0'],
@@ -243,7 +242,7 @@ test('a failing window rejects the batch and cancels the input with the same err
 
 test('a batch reader reports incomplete input at EOF even after earlier results', async () => {
   const source = new Response('[true,false,').body!;
-  const reader = batchesFromStream(source, [EACH]).getReader();
+  const reader = batchesFromStream(source, ['*']).getReader();
   expect((await reader.read()).value).toEqual([
     [true, '0'],
     [false, '1'],
@@ -255,17 +254,17 @@ test('a batch reader reports incomplete input at EOF even after earlier results'
 test('valuesFromFetch returns raw matches, including nulls, arrays and repeated keys', async () => {
   const response = new Response('[{"a":null,"a":[1,2]}, {}, {"a":false},{"a":-0},{"a":{"b":3}}]');
   const values: JsonValue[] = [];
-  for await (const value of await valuesFromFetch(Promise.resolve(response), [EACH, 'a'])) values.push(value);
+  for await (const value of await valuesFromFetch(Promise.resolve(response), ['*', 'a'])) values.push(value);
   expect(values).toStrictEqual([null, [1, 2], false, -0, { b: 3 }]);
   expect(response.body?.locked).toBe(false);
-  await expect(valuesFromFetch(Promise.resolve(new Response(null)), [EACH])).rejects.toThrow(/no body/);
+  await expect(valuesFromFetch(Promise.resolve(new Response(null)), ['*'])).rejects.toThrow(/no body/);
 });
 
 test('native value batches preserve the first match, nested arrays and window tails', async () => {
   const rows = Array.from({ length: 12000 }, (_, i) => [i, [i, '🍇']]);
   const response = new Response(JSON.stringify({ rows }));
   const batches: JsonValue[][] = [];
-  for await (const batch of await valueBatchesFromFetch(Promise.resolve(response), ['rows', EACH])) {
+  for await (const batch of await valueBatchesFromFetch(Promise.resolve(response), ['rows', '*'])) {
     expect(batch.length).toBeGreaterThan(0);
     batches.push(batch);
   }
@@ -282,7 +281,7 @@ test('value batches preserve order when a match finishes before a native batch',
       c.close();
     },
   });
-  const reader = valueBatchesFromStream(source, [EACH]).getReader();
+  const reader = valueBatchesFromStream(source, ['*']).getReader();
   const first = (await reader.read()).value!;
   expect(first).toStrictEqual(JSON.parse('["ab",' + middle + ']'));
   first.length = 0;
@@ -294,7 +293,7 @@ test('value batches project properties without filling gaps or losing duplicates
   const row = '{"x":1,"x":2}';
   const large = Array.from({ length: 500 }, (_, i) => (i % 2 ? { x: [i] } : {}));
   const prefix = JSON.stringify(large).slice(0, -1);
-  const stream = valueBatchesFromStream(new Response(prefix + ',' + row + ',{"x":null}]').body!, [EACH, 'x']);
+  const stream = valueBatchesFromStream(new Response(prefix + ',' + row + ',{"x":null}]').body!, ['*', 'x']);
   const values: JsonValue[] = [];
   for await (const batch of stream) values.push(...batch);
   expect(values).toStrictEqual([...large.flatMap((r) => (r.x ? [r.x] : [])), 1, 2, null]);
@@ -314,7 +313,7 @@ test('value batches respect demand, skip empty chunks and forward cancellation',
     },
     { highWaterMark: 0 },
   );
-  const reader = valueBatchesFromStream(source, [EACH, 'x']).getReader();
+  const reader = valueBatchesFromStream(source, ['*', 'x']).getReader();
   expect(reads).toBe(0);
   expect((await reader.read()).value).toStrictEqual(['a', null]);
   expect(reads).toBe(2);
@@ -333,7 +332,7 @@ test('valuesFromStream cancels the source when iteration stops', async () => {
       cancelled = true;
     },
   });
-  for await (const value of valuesFromStream(source, [EACH])) {
+  for await (const value of valuesFromStream(source, ['*'])) {
     expect(value).toBeNull();
     break;
   }
@@ -344,7 +343,7 @@ test('valuesFromStream cancels the source when iteration stops', async () => {
 test('both value stream modes validate limits, malformed input and root numbers at EOF', async () => {
   for (const read of [valuesFromStream, valueBatchesFromStream]) {
     const input = new Response('[12345]').body!;
-    await expect(read(input, [EACH], 4).getReader().read()).rejects.toThrow(RangeError);
+    await expect(read(input, ['*'], 4).getReader().read()).rejects.toThrow(RangeError);
     expect(input.locked).toBe(false);
     const incomplete = new Response('{"a":').body!;
     await expect(read(incomplete, ['a']).getReader().read()).rejects.toThrow(SyntaxError);

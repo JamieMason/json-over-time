@@ -3,16 +3,16 @@
 Process records from a JSON array as they arrive, or stream just the fields you need.
 
 ```ts
-import { EACH, valuesFromFetch } from 'json-over-time';
+import { valuesFromFetch } from 'json-over-time';
 
-const logins = await valuesFromFetch(fetch('/events.json'), [EACH, 'actor', 'login']);
+const logins = await valuesFromFetch(fetch('/events.json'), ['*', 'actor', 'login']);
 for await (const login of logins) {
   console.log(login);
 }
 ```
 
 You can display the first actor's login while the rest of the response downloads.
-Use `[EACH]` to receive each complete event instead.
+Use `['*']` to receive each complete event instead.
 
 ## Benchmarks
 
@@ -26,7 +26,7 @@ than `response.json()`. Peak memory for the Node process was **82% lower**.
 | `response.json()` | 4,179.08 ms |        4,181.63 ms |  614.97 MiB |
 
 Both readers checked all 43,481 event IDs in order.
-We streamed complete events with `valueBatchesFromStream(response.body, [EACH])`.
+We streamed complete events with `valueBatchesFromStream(response.body, ['*'])`.
 
 These are medians from nine runs on Node 26.13.1 with an Apple M5 Pro.
 The test simulated bandwidth without network latency.
@@ -39,16 +39,17 @@ See the [full results](BENCHMARKS.md) or repeat the tests with `pnpm run bench:s
 ## Choosing a selector
 
 Every parser needs a selector, an array that tells it what to return.
-Use strings for exact property names and `EACH` for array elements.
+Each `'*'` matches one level of array elements. Other strings match exact property names.
+You can't select a property named `*` directly.
 
-| Selector                              | What you receive                                                                      |
-| ------------------------------------- | ------------------------------------------------------------------------------------- |
-| `[EACH]`                              | Every element of a top-level array                                                    |
-| `['items', EACH]`                     | Every element of the `items` array                                                    |
-| `[EACH, 'actor', 'login']`            | Each event's actor login                                                              |
-| `['items', EACH, pick('id', 'name')]` | Just `id` and `name` from each object in `items`                                      |
-| `['data.v1', 'items', EACH, EACH]`    | Each element of the nested arrays in `items` under the key `data.v1`                  |
-| `[]`                                  | The whole document as one value, subject to the [size limit](#size-limits-and-errors) |
+| Selector                             | What you receive                                                                      |
+| ------------------------------------ | ------------------------------------------------------------------------------------- |
+| `['*']`                              | Every element of a top-level array                                                    |
+| `['items', '*']`                     | Every element of the `items` array                                                    |
+| `['*', 'actor', 'login']`            | Each event's actor login                                                              |
+| `['items', '*', pick('id', 'name')]` | Just `id` and `name` from each object in `items`                                      |
+| `['data.v1', 'items', '*', '*']`     | Each element of the nested arrays in `items` under the key `data.v1`                  |
+| `[]`                                 | The whole document as one value, subject to the [size limit](#size-limits-and-errors) |
 
 The parser skips missing keys and returns explicit `null` values.
 
@@ -60,9 +61,9 @@ Selecting the whole object keeps the last value, as `JSON.parse()` does.
 End the selector with `pick()` to keep several fields from each object.
 
 ```ts
-import { EACH, fromFetch, pick } from 'json-over-time';
+import { fromFetch, pick } from 'json-over-time';
 
-const events = await fromFetch(fetch('/events.json'), [EACH, pick('id', 'actor')]);
+const events = await fromFetch(fetch('/events.json'), ['*', pick('id', 'actor')]);
 for await (const [event, path] of events) {
   console.log(path, event); // '0', { id: '42', actor: { login: 'Ada' } }
 }
@@ -97,9 +98,9 @@ Cancelling the output stream cancels the source.
 Each batch is a new, non-empty array of matches. If you select an array, it stays intact.
 
 ```ts
-import { EACH, valueBatchesFromFetch } from 'json-over-time';
+import { valueBatchesFromFetch } from 'json-over-time';
 
-const batches = await valueBatchesFromFetch(fetch('/events.json'), [EACH, 'id']);
+const batches = await valueBatchesFromFetch(fetch('/events.json'), ['*', 'id']);
 for await (const ids of batches) {
   console.log(ids);
 }
@@ -114,9 +115,9 @@ Batch sizes vary. By default, the parser sends complete matches without waiting 
 
 ```ts
 import { createReadStream } from 'node:fs';
-import { EACH, selectJson } from 'json-over-time';
+import { selectJson } from 'json-over-time';
 
-const parser = selectJson(['items', EACH], (item, path) => {
+const parser = selectJson(['items', '*'], (item, path) => {
   console.log(path, item);
 });
 for await (const bytes of createReadStream('data.json')) {
@@ -139,9 +140,9 @@ For large records, select a nested field or raise `maxChars`.
 Pass an options object or a number as the third argument.
 
 ```ts
-import { EACH, valuesFromFetch } from 'json-over-time';
+import { valuesFromFetch } from 'json-over-time';
 
-const events = await valuesFromFetch(fetch('/events.json'), [EACH], { maxChars: 2_000_000 });
+const events = await valuesFromFetch(fetch('/events.json'), ['*'], { maxChars: 2_000_000 });
 ```
 
 With `pick()`, the limit applies separately to each requested field, including each occurrence of a duplicate key.

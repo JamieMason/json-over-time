@@ -5,7 +5,6 @@ import { setImmediate } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import {
-  EACH,
   batchesFromFetch,
   fromFetch,
   valuesFromFetch,
@@ -167,7 +166,7 @@ function median(samples: number[]): number {
 }
 
 async function measure(bytes: Uint8Array) {
-  const selector: Selector = field === 'rows' ? [EACH] : [EACH, field!];
+  const selector: Selector = field === 'rows' ? ['*'] : ['*', field!];
   // Initialize Node's lazy Web APIs in every process before measuring memory.
   await new Response('').text();
   globalThis.gc!();

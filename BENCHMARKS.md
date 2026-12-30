@@ -35,7 +35,7 @@ the raw JSON for each pass, `summary.json` and `summary.md`.
 
 Both readers start with the same local `Response`. `response.json()`
 reads the entire body before returning the array. `json-over-time` uses
-`valueBatchesFromStream(response.body, [EACH])`. Both consumers check
+`valueBatchesFromStream(response.body, ['*'])`. Both consumers check
 every event ID in order and verify the final count.
 
 At 25 MB/s, transferring 100 MB takes four seconds. Streaming lets
@@ -109,8 +109,8 @@ the geometric mean to give every workload equal weight.
 | skip     | scan-floats   | id     |       65536 | 1778.2 |     2.21 |    0.120 |     68.5 |
 | arrays   | scan-arrays   | item   |        1024 |  181.3 |     5.74 |    0.018 |     69.8 |
 
-`item` selects each complete array element with `[EACH]`. A field name
-uses `[EACH, field]`. The first three workloads share a 32,789,031-byte
+`item` selects each complete array element with `['*']`. A field name
+uses `['*', field]`. The first three workloads share a 32,789,031-byte
 file. The others exercise numbers, nested objects, Unicode, four-byte
 chunks, long strings, skipped data and nested arrays. Throughput counts
 all input bytes, including skipped fields.

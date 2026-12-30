@@ -1,6 +1,6 @@
 import * as fc from 'fast-check';
 import { expect, test } from 'vitest';
-import { EACH, selectValues, type JsonValue } from './index.js';
+import { selectValues, type JsonValue } from './index.js';
 import { Utf8Decoder } from './utf8.js';
 
 const encode = (text: string) => new TextEncoder().encode(text);
@@ -81,7 +81,7 @@ test('checks truncated sequences at EOF in selected and skipped data', () => {
 
 test('handles short windows, split scalar limits and repeated documents', () => {
   const values: JsonValue[] = [];
-  const parser = selectValues([EACH], (v) => values.push(v), { maxWindowBytes: 1, maxChars: 4 });
+  const parser = selectValues(['*'], (v) => values.push(v), { maxWindowBytes: 1, maxChars: 4 });
   for (const json of ['["🍓"]', '["\\n"]', '["\ufeff"]']) {
     parser.onChunk(encode(json));
     parser.onDone();

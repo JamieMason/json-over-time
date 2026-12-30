@@ -13,10 +13,8 @@ type Listener =
   | { paths: true; emit: JsonListener }
   | { paths: false; emit: ValueListener; emitBatch?: (items: JsonValue[]) => void };
 
-/** Match every array element. Strings always denote literal object keys. */
-export const EACH = Symbol('each');
-type Segment = string | typeof EACH;
-export type Selector = readonly Segment[] | readonly [...Segment[], PickFields];
+/** Each '*' selects one level of array elements. Other strings match exact object keys. */
+export type Selector = readonly string[] | readonly [...string[], PickFields];
 
 export class PickFields {
   readonly maxLength: number;
@@ -153,12 +151,12 @@ export function createParser(
   listener: Listener,
   options: number | SelectorOptions = {},
 ): JsonParser {
-  if (!Array.isArray(selector)) throw new TypeError('Expected an array of property names or EACH');
+  if (!Array.isArray(selector)) throw new TypeError('Expected a selector array');
   for (let i = 0; i < selector.length; i++) {
     const segment = selector[i];
-    if (typeof segment === 'string' || segment === EACH) continue;
+    if (typeof segment === 'string') continue;
     if (i === selector.length - 1 && segment instanceof PickFields) continue;
-    throw new TypeError('Expected a property name, EACH or a final pick()');
+    throw new TypeError("Expected a property name, '*' or a final pick()");
   }
   if (typeof listener.emit !== 'function') throw new TypeError('Expected a listener');
   const { maxChars = 1024 * 1024, maxWindowBytes } = typeof options === 'number' ? { maxChars: options } : options;
@@ -196,7 +194,7 @@ class SliceParser {
   private path = '';
 
   constructor(
-    private readonly selector: readonly (Segment | PickFields)[],
+    private readonly selector: readonly (string | PickFields)[],
     private readonly listener: Listener,
     private readonly maxChars: number,
     private readonly windowBytes: number,
@@ -205,14 +203,18 @@ class SliceParser {
     // Exclude keys with alternate JSON spellings. Unicode escapes are
     // checked separately in each batch.
     const key = selector.at(-1);
+    if (key === '*') {
+      this.batchDepth = selector.length;
+      return;
+    }
+    const inArray = selector.at(-2) === '*';
     if (key instanceof PickFields) this.fields = key;
-    if (selector.at(-2) === EACH && typeof key === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(key)) {
+    if (inArray && typeof key === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(key)) {
       // Only dot is special in a regexp within the allowed alphabet.
       // Require the colon so a string value equal to the key doesn't count.
       this.projection = { key, pattern: new RegExp('"' + key.replaceAll('.', '\\.') + '"\\s*:', 'g') };
     }
-    const projectRows = this.projection || (this.fields && selector.at(-2) === EACH);
-    this.batchDepth = key === EACH ? selector.length : projectRows ? selector.length - 1 : 0;
+    this.batchDepth = inArray && (this.projection || this.fields) ? selector.length - 1 : 0;
   }
 
   onChunk(bytes: Uint8Array): void {
@@ -277,7 +279,7 @@ class SliceParser {
       if (i < 0) i = text.length;
     }
     // One speculative parse per window keeps work linear on irregular input.
-    // In short windows only batch primitives selected by a final EACH.
+    // In short windows only batch primitives selected by a final '*'.
     const short = text.length < 512;
     let canBatch = this.batchDepth > 0 && (!short || (text.length >= 64 && this.batchDepth === this.selector.length));
     if (canBatch && this.skipWindows > 0) {
@@ -582,8 +584,8 @@ class SliceParser {
       const frame = (this.frames[this.depth] ??= { array: false, index: 0, matches: false, key: undefined, path: '' });
       frame.array = c === '[';
       frame.index = 0;
-      frame.matches = frame.array && segment === EACH;
-      frame.key = !frame.array && segment !== EACH ? segment : undefined;
+      frame.matches = frame.array && segment === '*';
+      frame.key = !frame.array && segment !== '*' ? segment : undefined;
       if (frame.key instanceof PickFields) this.picked = Object.create(null);
       frame.path = path;
       this.depth++;

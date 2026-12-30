@@ -1,6 +1,6 @@
 import * as fc from 'fast-check';
 import { describe, expect, test } from 'vitest';
-import { EACH, selectJson, selectValues, type JsonEvent, type JsonValue, type Selector } from './index.js';
+import { selectJson, selectValues, type JsonEvent, type JsonValue, type Selector } from './index.js';
 
 const encoder = new TextEncoder();
 
@@ -136,7 +136,7 @@ describe('root values', () => {
 
   describe('path tracking', () => {
     test('root array indices', () => {
-      const events = collectEvents('[1,2,3]', [EACH]);
+      const events = collectEvents('[1,2,3]', ['*']);
       expect(events).toContainEqual([1, '0']);
       expect(events).toContainEqual([2, '1']);
       expect(events).toContainEqual([3, '2']);
@@ -155,12 +155,12 @@ describe('root values', () => {
       expect(events).toContainEqual([1, 'a.b']);
     });
     test('nested array dots', () => {
-      const events = collectEvents('[[1,2]]', [EACH, EACH]);
+      const events = collectEvents('[[1,2]]', ['*', '*']);
       expect(events).toContainEqual([1, '0.0']);
       expect(events).toContainEqual([2, '0.1']);
     });
     test('object array combined', () => {
-      const events = collectEvents('{"items":[10,20]}', ['items', EACH]);
+      const events = collectEvents('{"items":[10,20]}', ['items', '*']);
       expect(events).toContainEqual([10, 'items.0']);
       expect(events).toContainEqual([20, 'items.1']);
     });
@@ -260,7 +260,7 @@ test('streams repeated, distinct and long strings without truncation', () => {
   const values = Array.from({ length: 10_000 }, (_, i) => (i % 2 === 0 ? String(i) : 'Ελληνικά'));
   values.push('a'.repeat(65537), '日'.repeat(30000));
   const seen: JsonValue[] = [];
-  const parser = selectValues([EACH], (value) => seen.push(value));
+  const parser = selectValues(['*'], (value) => seen.push(value));
   const input = encoder.encode(JSON.stringify(values));
   for (let i = 0; i < input.length; i += 511) parser.onChunk(input.subarray(i, i + 511));
   parser.onDone();

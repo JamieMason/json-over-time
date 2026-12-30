@@ -1,7 +1,7 @@
 import { constants } from 'node:buffer';
 import { createReadStream } from 'node:fs';
 import { setTimeout as wait } from 'node:timers/promises';
-import { EACH, valueBatchesFromStream } from '../../src/index.js';
+import { valueBatchesFromStream } from '../../src/index.js';
 import type { Fixture } from './fixture.js';
 
 export const methods = ['response.json()', 'json-over-time'] as const;
@@ -30,7 +30,7 @@ export async function consume(response: Response, method: Method, accept: (rows:
     if (!Array.isArray(rows)) throw new Error('Expected an array of events');
     accept(rows);
   } else {
-    for await (const rows of valueBatchesFromStream(response.body!, [EACH])) accept(rows);
+    for await (const rows of valueBatchesFromStream(response.body!, ['*'])) accept(rows);
   }
 }
 

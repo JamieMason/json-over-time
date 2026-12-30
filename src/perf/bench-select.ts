@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import type { JsonObject, JsonValue } from 'type-fest';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { EACH, pick, selectJson, type JsonListener, type JsonParser } from '../index.js';
+import { pick, selectJson, type JsonListener, type JsonParser } from '../index.js';
 import { getSelectionFixture } from './lib/fixtures.js';
 import { checkOutput, median } from './lib/workloads.js';
 
@@ -81,10 +81,10 @@ function cases(): Record<string, string[]> {
 }
 
 function createParser(emit: JsonListener): JsonParser {
-  if (selection === 'rows') return selectJson([EACH], emit);
-  if (!selection.includes('+')) return selectJson([EACH, selection], emit);
+  if (selection === 'rows') return selectJson(['*'], emit);
+  if (!selection.includes('+')) return selectJson(['*', selection], emit);
   const [first, ...rest] = selection.split('+');
-  return selectJson([EACH, pick(first!, ...rest)], emit);
+  return selectJson(['*', pick(first!, ...rest)], emit);
 }
 
 function liveHeap(): number {

@@ -1,7 +1,7 @@
 import * as fc from 'fast-check';
 import type { JsonValue } from 'type-fest';
 import { describe, expect, test } from 'vitest';
-import { EACH, selectJson, selectValues, type Selector } from './index.js';
+import { selectJson, selectValues, type Selector } from './index.js';
 const encoder = new TextEncoder();
 type Event = [JsonValue, string];
 
@@ -17,7 +17,7 @@ describe('selectJson', () => {
 
   test('emits a completed match before the parent closes and supports input buffer reuse', () => {
     const events: Event[] = [];
-    const parser = selectJson([EACH, 'actor'], (v, p) => events.push([v, p]));
+    const parser = selectJson(['*', 'actor'], (v, p) => events.push([v, p]));
     const first = encoder.encode('[{"actor":{"id":');
     parser.onChunk(first);
     first.fill(0);
@@ -43,16 +43,35 @@ describe('selectJson', () => {
       [-0, 'a.b.1.actor'],
     ];
     for (let size = 1; size <= json.length; ++size)
-      expect(collect(json, ['a.b', EACH, 'actor'], size)).toEqual(expected);
-    expect(collect('{"0":1}', [EACH])).toEqual([]);
+      expect(collect(json, ['a.b', '*', 'actor'], size)).toEqual(expected);
+    expect(collect('{"0":1}', ['*'])).toEqual([]);
     expect(collect('[1]', ['0'])).toEqual([]);
     expect(collect('{"":23}', [''])).toEqual([[23, '']]);
+  });
+
+  test('a wildcard matches one array level and never expands object keys', () => {
+    const json = String.raw`[{"*":1,"price*":2,"price":3},["x",["y"]],{"\u002a":4},null]`;
+    for (const size of [1, 65536]) {
+      expect(collect(json, ['*', '*'], size)).toStrictEqual([
+        ['x', '1.0'],
+        [['y'], '1.1'],
+      ]);
+      expect(collect(json, ['*', 'price*'], size)).toStrictEqual([[2, '0.price*']]);
+      expect(collect('{"*":{"id":1}}', ['*', 'id'], size)).toEqual([]);
+    }
+  });
+
+  test('requires a selector array with string segments or a final pick()', () => {
+    // @ts-expect-error A wildcard is a segment, not a complete selector.
+    expect(() => collect('[1]', '*')).toThrow(TypeError);
+    // @ts-expect-error Symbols are not selector segments.
+    expect(() => collect('[1]', [Symbol('*')])).toThrow(TypeError);
   });
 
   test('matches nested arrays and returns native objects with own special keys', () => {
     const json = '[[],[{},{"items":[{"__proto__":1,"n":-1.2e+3},true,null,["a"]]}]]';
     const items = JSON.parse(json)[1][1].items;
-    expect(collect(json, [EACH, EACH, 'items', EACH])).toStrictEqual(
+    expect(collect(json, ['*', '*', 'items', '*'])).toStrictEqual(
       items.map((v: JsonValue, i: number) => [v, '1.1.items.' + i]),
     );
   });
@@ -61,7 +80,7 @@ describe('selectJson', () => {
     const first = { x: ['}][', 'a"b', '\\', '\\"', '🪴'], y: { z: '}' } };
     const json = JSON.stringify([first, {}]);
     for (let size = 1; size <= json.length; size++) {
-      expect(collect(json, [EACH], size)).toStrictEqual([
+      expect(collect(json, ['*'], size)).toStrictEqual([
         [first, '0'],
         [{}, '1'],
       ]);
@@ -70,7 +89,7 @@ describe('selectJson', () => {
 
   test('rejects malformed and incomplete matched slices', () => {
     for (const json of ['[{"a":1,}]', '[[1,2}', '[{"a":true', '[1e,2]', '[{"x":01}]']) {
-      expect(() => collect(json, [EACH])).toThrow(SyntaxError);
+      expect(() => collect(json, ['*'])).toThrow(SyntaxError);
     }
   });
 
@@ -78,7 +97,7 @@ describe('selectJson', () => {
     fc.assert(
       fc.property(fc.json(), fc.json(), fc.integer({ min: 1, max: 128 }), (a, b, size) => {
         const json = `[{"skip":${a},"x":${b}},{"x":${a},"other":${b}}]`;
-        expect(collect(json, [EACH, 'x'], size)).toStrictEqual([
+        expect(collect(json, ['*', 'x'], size)).toStrictEqual([
           [JSON.parse(b), '0.x'],
           [JSON.parse(a), '1.x'],
         ]);
@@ -102,7 +121,7 @@ describe('selectJson', () => {
 
   test('handles a selected object spanning several internal windows', () => {
     const value = { name: '🍓'.repeat(50000), nested: [{ x: 1 }] };
-    expect(collect(JSON.stringify([value]), [EACH], 1_000_000)).toStrictEqual([[value, '0']]);
+    expect(collect(JSON.stringify([value]), ['*'], 1_000_000)).toStrictEqual([[value, '0']]);
   });
 
   test.each([
@@ -158,7 +177,7 @@ describe('selectJson', () => {
     ];
     for (const row of rows) {
       const json = '[' + ['{"actor":0}', '{"actor":1}', row, ...Array(250).fill('{"actor":42}')].join(',') + ']';
-      expect(collect(json, [EACH, 'actor'], 65536)).toStrictEqual(collect(json, [EACH, 'actor'], 11));
+      expect(collect(json, ['*', 'actor'], 65536)).toStrictEqual(collect(json, ['*', 'actor'], 11));
     }
   });
 
@@ -167,14 +186,14 @@ describe('selectJson', () => {
     const json = JSON.stringify({ nested: [{ rows }, { rows }] });
     const expected = [0, 1].flatMap((n) => rows.flatMap((r, i) => (r ? [[r.x, `nested.${n}.rows.${i}.x`]] : [])));
     for (const size of [997, 4096, 65536, 1000000]) {
-      expect(collect(json, ['nested', EACH, 'rows', EACH, 'x'], size)).toStrictEqual(expected);
+      expect(collect(json, ['nested', '*', 'rows', '*', 'x'], size)).toStrictEqual(expected);
     }
   });
 
   test('objects with special keys and primitive rows use only own object properties', () => {
     for (const key of ['__proto__', 'constructor', 'toString', 'length', '0', 'a/b', 'a.b', '💡']) {
       const json = JSON.stringify(Array.from({ length: 150 }, (_, i) => [{ [key]: i }, [], {}, 'hi', null]).flat());
-      expect(collect(json, [EACH, key], 65536)).toStrictEqual(collect(json, [EACH, key], 19));
+      expect(collect(json, ['*', key], 65536)).toStrictEqual(collect(json, ['*', key], 19));
     }
   });
 
@@ -187,15 +206,15 @@ describe('selectJson', () => {
     const json = '[' + rows.join(',') + ']';
     const expected = rows.flatMap((_, i) => (i === 4000 ? [2, 3] : [key]).map((v) => [v, i + '.a.b']));
     for (const size of [4096, 65536]) {
-      expect(collect(json, [EACH, key], size)).toStrictEqual(expected);
+      expect(collect(json, ['*', key], size)).toStrictEqual(expected);
     }
   });
 
   test('skips only valid indentation outside strings, including across windows', () => {
     const spaces = ' '.repeat(65536);
-    expect(collect('[\n' + spaces + '{"x":"   "}]', [EACH, 'x'], 65536)).toEqual([['   ', '0.x']]);
+    expect(collect('[\n' + spaces + '{"x":"   "}]', ['*', 'x'], 65536)).toEqual([['   ', '0.x']]);
     for (const c of ['\f', '\v', '\u00a0']) {
-      expect(() => collect('[\n' + spaces + c + '1]', [EACH], 65536)).toThrow(SyntaxError);
+      expect(() => collect('[\n' + spaces + c + '1]', ['*'], 65536)).toThrow(SyntaxError);
     }
   });
 
@@ -203,18 +222,18 @@ describe('selectJson', () => {
     const rows = Array.from({ length: 100 }, (_, i) => ({ id: i, s: '}, {', children: [{ id: i }, { id: i + 1 }] }));
     const json = JSON.stringify(rows);
     const expected = rows.map((v, i) => [v, String(i)]);
-    expect(collect(json, [EACH], 65536)).toStrictEqual(expected);
-    expect(collect(json, [EACH], 2048)).toStrictEqual(expected);
+    expect(collect(json, ['*'], 65536)).toStrictEqual(expected);
+    expect(collect(json, ['*'], 2048)).toStrictEqual(expected);
     const strings = Array(256).fill('a,b,c');
-    expect(collect(JSON.stringify(strings), [EACH], 1500)).toEqual(strings.map((v, i) => [v, String(i)]));
+    expect(collect(JSON.stringify(strings), ['*'], 1500)).toEqual(strings.map((v, i) => [v, String(i)]));
   });
 
   test('applies limits equally to batched and split input and catches trailing errors', () => {
     const items = '0,'.repeat(1500);
     for (const size of [1, 65536]) {
-      expect(() => collect('[' + items + '12345,6]', [EACH], size, 4)).toThrow(RangeError);
+      expect(() => collect('[' + items + '12345,6]', ['*'], size, 4)).toThrow(RangeError);
       for (const tail of ['1,]', 'x,2]', '2', '3]true', '[1},4]']) {
-        expect(() => collect('[' + items + tail, [EACH], size)).toThrow(SyntaxError);
+        expect(() => collect('[' + items + tail, ['*'], size)).toThrow(SyntaxError);
       }
     }
   });
@@ -222,7 +241,7 @@ describe('selectJson', () => {
   test('does not replay a batch if the listener throws SyntaxError', () => {
     let calls = 0;
     const error = new SyntaxError('listener');
-    const parser = selectJson([EACH], () => {
+    const parser = selectJson(['*'], () => {
       if (++calls === 3) throw error;
     });
     expect(() => parser.onChunk(encoder.encode(JSON.stringify(Array(2000).fill(0))))).toThrow(error);
@@ -243,10 +262,8 @@ describe('selectJson', () => {
           const rows = Array.from({ length: 80 }, (_, i) => ({ x: values[i % values.length], i }));
           const json = JSON.stringify(rows);
           const native = JSON.parse(json);
-          expect(collect(json, [EACH], size)).toStrictEqual(
-            native.map((row: JsonValue, i: number) => [row, String(i)]),
-          );
-          expect(collect(json, [EACH, 'x'], size)).toStrictEqual(
+          expect(collect(json, ['*'], size)).toStrictEqual(native.map((row: JsonValue, i: number) => [row, String(i)]));
+          expect(collect(json, ['*', 'x'], size)).toStrictEqual(
             native.map((row: { x: JsonValue }, i: number) => [row.x, i + '.x']),
           );
         },
@@ -273,16 +290,16 @@ describe('selectValues', () => {
     const rows = Array.from({ length: 1000 }, (_, i) => (i % 7 ? { x: [i, '🪴'] } : {}));
     const json = JSON.stringify({ items: [rows, rows] });
     for (const size of [1, 4096, 65536]) {
-      expect(collect(json, ['items', EACH, EACH], size)).toStrictEqual([...rows, ...rows]);
+      expect(collect(json, ['items', '*', '*'], size)).toStrictEqual([...rows, ...rows]);
       const values = rows.flatMap((r) => (r.x ? [r.x] : []));
-      expect(collect(json, ['items', EACH, EACH, 'x'], size)).toStrictEqual([...values, ...values]);
+      expect(collect(json, ['items', '*', '*', 'x'], size)).toStrictEqual([...values, ...values]);
     }
   });
 
   test('retains duplicate and escaped keys, null, signed zero and nested arrays', () => {
     const row = String.raw`{"x":null,"x":-0,"\u0078":[1],"other":{"x":2}}`;
     const json = '[' + Array(100).fill(row).join(',') + ']';
-    expect(collect(json, [EACH, 'x'], 65536)).toStrictEqual(Array.from({ length: 100 }, () => [null, -0, [1]]).flat());
+    expect(collect(json, ['*', 'x'], 65536)).toStrictEqual(Array.from({ length: 100 }, () => [null, -0, [1]]).flat());
   });
 
   test('rechecks duplicates after ambiguous windows and across parser reuse', () => {
@@ -290,7 +307,7 @@ describe('selectValues', () => {
     const plain = encoder.encode('{"x":4},'.repeat(100));
     const expected: number[] = [];
     const values: JsonValue[] = [];
-    const parser = selectValues([EACH, 'x'], (v) => values.push(v));
+    const parser = selectValues(['*', 'x'], (v) => values.push(v));
     for (const order of ['AAAAPPPPPPPA', 'PPPAPPA']) {
       parser.onChunk(encoder.encode('['));
       for (const kind of order) {
@@ -315,13 +332,13 @@ describe('selectValues', () => {
     parser.onDone();
     expect(values).toStrictEqual([123, [0]]);
     expect(() => parser.onChunk(encoder.encode('1234'))).toThrow(RangeError);
-    expect(() => collect('[1,', [EACH], 1)).toThrow(SyntaxError);
-    expect(() => collect('[1,{"bad":}]', [EACH], 512)).toThrow(SyntaxError);
+    expect(() => collect('[1,', ['*'], 1)).toThrow(SyntaxError);
+    expect(() => collect('[1,{"bad":}]', ['*'], 512)).toThrow(SyntaxError);
   });
 
   test('preserves path arguments for selectJson listeners with a default parameter', () => {
     const paths: string[] = [];
-    const parser = selectJson([EACH], (_v, path = 'missing') => paths.push(path));
+    const parser = selectJson(['*'], (_v, path = 'missing') => paths.push(path));
     parser.onChunk(encoder.encode('[null,true]'));
     parser.onDone();
     expect(paths).toEqual(['0', '1']);
@@ -388,7 +405,7 @@ describe('incremental numbers', () => {
     }
     const values: JsonValue[] = [];
     const json = '[' + numbers.join(',') + ']';
-    const parser = selectValues([EACH], (v) => values.push(v), { maxWindowBytes: 3 });
+    const parser = selectValues(['*'], (v) => values.push(v), { maxWindowBytes: 3 });
     parser.onChunk(encoder.encode(json));
     parser.onDone();
     expect(values).toStrictEqual(JSON.parse(json));
@@ -397,7 +414,7 @@ describe('incremental numbers', () => {
   test('rejects invalid number syntax in selected and skipped arrays', () => {
     for (const invalid of ['00', '-01', '+1', '0x1', '1.', '.02', '1.e2', '10E', '2e-', '2E+.1', '1e02e3', '--1']) {
       const bytes = encoder.encode('[1234,-0.25,2E-3,' + invalid + ',45]');
-      for (const selector of [[EACH], ['missing']] as const) {
+      for (const selector of [['*'], ['missing']] as const) {
         for (const maxWindowBytes of [1, 2, 7, 64]) {
           const parser = selectValues(selector, () => {}, { maxWindowBytes });
           expect(() => {
@@ -443,7 +460,7 @@ describe('skipped array items', () => {
 
   test('counts primitive positions in arrays on the selected path', () => {
     const events: Event[] = [];
-    const parser = selectJson([EACH, 'id'], (v, path) => events.push([v, path]));
+    const parser = selectJson(['*', 'id'], (v, path) => events.push([v, path]));
     parser.onChunk(encoder.encode('[' + '1,null,"str",true,'.repeat(140) + '{"id":42}]'));
     parser.onDone();
     expect(events).toStrictEqual([[42, '560.id']]);
@@ -458,7 +475,7 @@ describe('short windows of selected items', () => {
     const expected = rows.flatMap((row, i) => row.map((v, j) => [v, 'rows.' + i + '.' + j]));
     for (const maxWindowBytes of [63, 64, 65, 128, 255, 256, 511, 512]) {
       const events: Event[] = [];
-      const parser = selectJson(['rows', EACH, EACH], (v, path) => events.push([v, path]), { maxWindowBytes });
+      const parser = selectJson(['rows', '*', '*'], (v, path) => events.push([v, path]), { maxWindowBytes });
       parser.onChunk(bytes);
       parser.onDone();
       expect(events).toStrictEqual(expected);
@@ -468,17 +485,17 @@ describe('short windows of selected items', () => {
   test('validates the remainder after a run and respects per-match limits', () => {
     const prefix = '[' + '0,'.repeat(40);
     for (const invalid of ['01,2]', '1e+,3]', 'false,null,]', '"a\\x",4]', '1 2,3]']) {
-      const parser = selectValues([EACH], () => {});
+      const parser = selectValues(['*'], () => {});
       expect(() => parser.onChunk(encoder.encode(prefix + invalid))).toThrow(SyntaxError);
     }
-    const limited = selectValues([EACH], () => {}, { maxWindowBytes: 128, maxChars: 2 });
+    const limited = selectValues(['*'], () => {}, { maxWindowBytes: 128, maxChars: 2 });
     expect(() => limited.onChunk(encoder.encode(prefix + '123,4]'))).toThrow(RangeError);
   });
 
   test('delivers before the array closes and never retries a throwing listener', () => {
     const values: JsonValue[] = [];
     const error = new SyntaxError('stop');
-    const parser = selectValues([EACH], (v) => {
+    const parser = selectValues(['*'], (v) => {
       values.push(v);
       if (values.length === 44) throw error;
     });
@@ -502,7 +519,7 @@ describe('split array elements', () => {
     const bytes = encoder.encode(JSON.stringify(rows));
     for (const maxWindowBytes of [512, 1009, 65536]) {
       const events: Event[] = [];
-      const parser = selectJson([EACH], (v, path) => events.push([v, path]), { maxWindowBytes });
+      const parser = selectJson(['*'], (v, path) => events.push([v, path]), { maxWindowBytes });
       parser.onChunk(bytes);
       parser.onDone();
       expect(events).toStrictEqual(rows.map((row, i) => [row, String(i)]));
@@ -511,7 +528,7 @@ describe('split array elements', () => {
 
   test('keeps fragmented input intact across batch success, fallback and parser reuse', () => {
     const events: Event[] = [];
-    const parser = selectJson(['items', EACH], (value, path) => events.push([value, path]));
+    const parser = selectJson(['items', '*'], (value, path) => events.push([value, path]));
     const nested = Array.from({ length: 300 }, (_, id) => ({ id }));
     for (const length of [30, 31, 32, 33, 1054, 1055, 1056, 2112]) {
       const text = 'a'.repeat(length);
@@ -535,7 +552,7 @@ describe('split array elements', () => {
     const bytes = encoder.encode(JSON.stringify([row, 42]));
     for (let i = 1; i < bytes.length; i++) {
       const values: JsonValue[] = [];
-      const parser = selectValues([EACH], (v) => values.push(v));
+      const parser = selectValues(['*'], (v) => values.push(v));
       parser.onChunk(bytes.subarray(0, i));
       parser.onChunk(bytes.subarray(i));
       parser.onDone();
@@ -549,7 +566,7 @@ describe('split array elements', () => {
     const bytes = encoder.encode('[' + raw);
     for (let i = 1; i < bytes.length; i++) {
       const events: Event[] = [];
-      const parser = selectJson([EACH], (v, path) => events.push([v, path]), raw.length);
+      const parser = selectJson(['*'], (v, path) => events.push([v, path]), raw.length);
       parser.onChunk(bytes.subarray(0, i));
       expect(events).toHaveLength(0);
       parser.onChunk(bytes.subarray(i));
@@ -600,7 +617,7 @@ describe('split array elements', () => {
   test('never emits containers with malformed strings, even in one-byte chunks', () => {
     for (const value of ['\\u0X00', 'bad\nline', '\\q', '\u0000']) {
       const values: JsonValue[] = [];
-      const parser = selectValues([EACH], (v) => values.push(v));
+      const parser = selectValues(['*'], (v) => values.push(v));
       expect(() => {
         for (const byte of encoder.encode('[{"s":"' + value + '"}]')) parser.onChunk(Uint8Array.of(byte));
         parser.onDone();
@@ -611,7 +628,7 @@ describe('split array elements', () => {
 
   test('preserves indexes and delivery when the next batch starts inside a string escape', () => {
     const events: Event[] = [];
-    const parser = selectJson(['items', EACH], (v, path) => events.push([v, path]));
+    const parser = selectJson(['items', '*'], (v, path) => events.push([v, path]));
     parser.onChunk(encoder.encode(prefix + '{"id":1,"nested":[{"s":"\\u00'));
     expect(events).toHaveLength(80);
     parser.onChunk(encoder.encode('22}["}]}' + tail));
@@ -624,7 +641,7 @@ describe('split array elements', () => {
   test('falls back without losing the prefix if the last separator is nested', () => {
     const items = Array.from({ length: 100 }, (_, id) => ({ id }));
     const events: JsonValue[] = [];
-    const parser = selectValues(['items', EACH], (v) => events.push(v));
+    const parser = selectValues(['items', '*'], (v) => events.push(v));
     parser.onChunk(encoder.encode(prefix + '{"id":1,"nested":['));
     parser.onChunk(encoder.encode(JSON.stringify(items).slice(1) + '}]}'));
     parser.onDone();
@@ -637,7 +654,7 @@ describe('split array elements', () => {
       ['a'.repeat(1000), RangeError],
       ['\\q', SyntaxError],
     ] as const) {
-      const parser = selectValues(['items', EACH], () => {}, 900);
+      const parser = selectValues(['items', '*'], () => {}, 900);
       parser.onChunk(encoder.encode(prefix + '{"id":1,"s":"'));
       expect(() => parser.onChunk(encoder.encode(value + '"}' + tail))).toThrow(error);
     }
@@ -646,7 +663,7 @@ describe('split array elements', () => {
   test('does not retry when a listener rejects the resumed row', () => {
     let n = 0;
     const error = new SyntaxError('consumer');
-    const parser = selectValues(['items', EACH], () => {
+    const parser = selectValues(['items', '*'], () => {
       if (++n === 81) throw error;
     });
     parser.onChunk(encoder.encode(prefix + '{"id":'));

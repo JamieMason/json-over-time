@@ -5,7 +5,7 @@ to read the same JSON array from disk.
 
 - `response.json()` reads and parses the entire response before returning
   the array. This is the whole-document baseline for a fetch consumer.
-- `valueBatchesFromStream(response.body, [EACH])` delivers complete events
+- `valueBatchesFromStream(response.body, ['*'])` delivers complete events
   as the bytes arrive. The table calls this method `json-over-time`.
 
 Both methods start reading immediately. The same consumer checks every
