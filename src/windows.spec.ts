@@ -97,7 +97,7 @@ test.each([0, -1, 1.5, NaN, Infinity, 1048577])(
     const options: StreamOptions = { maxWindowBytes };
     const input = source('[]');
     expect(() => selectValues([EACH], () => {}, options)).toThrow(RangeError);
-    expect(() => fromStream(input, undefined, options)).toThrow(RangeError);
+    expect(() => fromStream(input, [EACH], options)).toThrow(RangeError);
     expect(() => valueBatchesFromStream(input, [EACH], options)).toThrow(RangeError);
     expect(input.locked).toBe(false);
   },

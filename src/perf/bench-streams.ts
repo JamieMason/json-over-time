@@ -1,6 +1,6 @@
 // Usage: pnpm run bench:streams [chunk bytes] [odd number of timed runs] [--coalesce] [--burst N] [--windows bytes] [--reverse]
 import { spawnSync } from 'node:child_process';
-import { readSync } from 'node:fs';
+import { readInput } from './lib/input.js';
 import { setImmediate } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -78,15 +78,7 @@ if (!fixture) {
     }
   }
 } else {
-  // Read exactly one input buffer. Extra copies would raise the RSS high-water mark.
-  const bytes = Buffer.allocUnsafe(Number(lengthArg));
-  let offset = 0;
-  while (offset < bytes.length) {
-    const n = readSync(0, bytes, offset, bytes.length - offset, null);
-    if (!n) throw new Error('Truncated benchmark input');
-    offset += n;
-  }
-  await measure(bytes);
+  await measure(readInput(Number(lengthArg)));
 }
 
 function deliveryModes() {

@@ -22,14 +22,22 @@ test('fetch streams selected values, closing and unlocking on completion', async
   expect((await reader.read()).value).toEqual([2, '1.id']);
   expect((await reader.read()).done).toBe(true);
   expect(response.body?.locked).toBe(false);
-  await expect(fromFetch(Promise.resolve(new Response(null)))).rejects.toThrow(/no body/);
+  await expect(fromFetch(Promise.resolve(new Response(null)), [EACH])).rejects.toThrow(/no body/);
 });
 
-test('omitting a selector keeps all events', async () => {
-  const reader = fromStream(new Response('[1]').body!).getReader();
-  expect((await reader.read()).value).toEqual([1, '0']);
+test('the empty selector delivers the root once', async () => {
+  const reader = fromStream(new Response('[1]').body!, []).getReader();
   expect((await reader.read()).value).toEqual([[1], '']);
   expect((await reader.read()).done).toBe(true);
+});
+
+test('a missing selector fails before locking the source', async () => {
+  const response = new Response('[1]');
+  // @ts-expect-error Exercise JavaScript callers without a selector.
+  expect(() => fromStream(response.body!)).toThrow(TypeError);
+  // @ts-expect-error The fetch adapter also requires a selector.
+  await expect(fromFetch(Promise.resolve(response))).rejects.toThrow(TypeError);
+  expect(response.body?.locked).toBe(false);
 });
 
 test('avoids reading ahead and propagates cancellation', async () => {

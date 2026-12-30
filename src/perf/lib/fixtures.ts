@@ -99,7 +99,7 @@ export function getSelectionFixture(name: string) {
     // The same comma and opening bracket separate inner and outer arrays.
     json = '[' + '[[0,1,2],[3,4,5],[6,7,8]],'.repeat(40_000) + '[]]';
   } else if (name === 'split-64k') {
-    // The all-events versions each have a fixed 65,536-byte string buffer.
+    // Each selected string spans more than 500 reads at 128 bytes per chunk.
     const text = 'a'.repeat(65536);
     json = JSON.stringify(Array.from({ length: 128 }, (_, id) => ({ id, text })));
   } else if (name.startsWith('split-')) {

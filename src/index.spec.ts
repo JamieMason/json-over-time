@@ -1,77 +1,45 @@
 import * as fc from 'fast-check';
-import { JsonValue } from 'type-fest';
 import { describe, expect, test } from 'vitest';
-import { ATTEMPTS } from './attempts/registry.js';
-import { jsonOverTimeV13 } from './attempts/v13-hand-rolled-number.js';
-import { jsonOverTimeV17 } from './attempts/v17-cheap-number-decode.js';
-import { jsonOverTimeV18 } from './attempts/v18-intern-string-values.js';
-import { jsonOverTimeV19 } from './attempts/v19-value-intern-arena.js';
-
-type JsonEvent = [JsonValue, string];
+import { EACH, selectJson, selectValues, type JsonEvent, type JsonValue, type Selector } from './index.js';
 
 const encoder = new TextEncoder();
 
-describe.each(ATTEMPTS)('$id $name', (a) => {
-  const jsonOverTime = a.factory;
+function collectEvents(json: string, selector: Selector = [], chunkSize = 65536): JsonEvent[] {
+  const events: JsonEvent[] = [];
+  const parser = selectJson(selector, (value, path) => events.push([value, path]));
+  const bytes = encoder.encode(json);
+  for (let i = 0; i < bytes.length; i += chunkSize) parser.onChunk(bytes.subarray(i, i + chunkSize));
+  parser.onDone();
+  return events;
+}
 
-  function collectEvents(json: string): JsonEvent[] {
-    const bytes = encoder.encode(json);
-    const events: JsonEvent[] = [];
-    const parser = jsonOverTime((value, path) => events.push([value, path]));
-    parser.onChunk(bytes);
-    parser.onDone();
-    return events;
-  }
+function parseChunked(json: string, chunkSize = 1): JsonValue {
+  const events = collectEvents(json, [], chunkSize);
+  expect(events).toHaveLength(1);
+  return events[0]![0];
+}
 
-  function parse(json: string): JsonValue {
-    const events = collectEvents(json);
-    if (!events.length) throw new Error('No events emitted');
-    const lastEvent = events[events.length - 1];
-    if (!lastEvent) throw new Error('Last event is undefined');
-    return lastEvent[0];
-  }
+function parse(json: string): JsonValue {
+  return parseChunked(json, 65536);
+}
 
-  function parseChunked(json: string, chunkSize = 1): JsonValue {
-    const bytes = encoder.encode(json);
-    const events: JsonEvent[] = [];
-    const parser = jsonOverTime((value, path) => events.push([value, path]));
-    for (let i = 0; i < bytes.length; i += chunkSize) {
-      parser.onChunk(bytes.slice(i, i + chunkSize));
-    }
-    parser.onDone();
-    if (!events.length) throw new Error('No events emitted');
-    const lastEvent = events[events.length - 1];
-    if (!lastEvent) throw new Error('Last event is undefined');
-    return lastEvent[0];
-  }
-
-  test('correctly parse valid JSON', () => {
+describe('root values', () => {
+  test('round-trips arbitrary JSON including Unicode across chunk boundaries', () => {
     fc.assert(
-      fc.property(fc.json(), (json) => {
-        const events = collectEvents(json);
-        const lastEvent = events[events.length - 1];
-        if (!lastEvent) throw new Error('Last event is undefined');
-        const [parsed] = lastEvent;
-        return JSON.stringify(parsed) === json;
-      }),
+      fc.property(
+        fc.oneof(fc.json(), fc.json({ stringUnit: 'binary' })),
+        fc.integer({ min: 1, max: 128 }),
+        (json, size) => {
+          expect(parseChunked(json, size)).toStrictEqual(JSON.parse(json));
+        },
+      ),
+      { numRuns: 1000 },
     );
   });
 
   test('preserves a leading U+FEFF inside keys and string values', () => {
     const json = '{"\uFEFFkey":"\uFEFFvalue","key":"value"}';
     expect(JSON.stringify(parseChunked(json))).toBe(json);
-  });
-
-  test('correctly parse valid unicode JSON', () => {
-    fc.assert(
-      fc.property(fc.json({ stringUnit: 'binary' }), (json) => {
-        const events = collectEvents(json);
-        const lastEvent = events[events.length - 1];
-        if (!lastEvent) throw new Error('Last event is undefined');
-        const [parsed] = lastEvent;
-        return JSON.stringify(parsed) === json;
-      }),
-    );
   });
 
   describe('null', () => {
@@ -168,7 +136,7 @@ describe.each(ATTEMPTS)('$id $name', (a) => {
 
   describe('path tracking', () => {
     test('root array indices', () => {
-      const events = collectEvents('[1,2,3]');
+      const events = collectEvents('[1,2,3]', [EACH]);
       expect(events).toContainEqual([1, '0']);
       expect(events).toContainEqual([2, '1']);
       expect(events).toContainEqual([3, '2']);
@@ -178,26 +146,26 @@ describe.each(ATTEMPTS)('$id $name', (a) => {
       expect(events[events.length - 1]).toEqual([[1, 2, 3], '']);
     });
     test('root object keys', () => {
-      const events = collectEvents('{"a":1,"b":2}');
-      expect(events).toContainEqual([1, 'a']);
-      expect(events).toContainEqual([2, 'b']);
+      const json = '{"a":1,"b":2}';
+      expect(collectEvents(json, ['a'])).toStrictEqual([[1, 'a']]);
+      expect(collectEvents(json, ['b'])).toStrictEqual([[2, 'b']]);
     });
     test('nested object dots', () => {
-      const events = collectEvents('{"a":{"b":1}}');
+      const events = collectEvents('{"a":{"b":1}}', ['a', 'b']);
       expect(events).toContainEqual([1, 'a.b']);
     });
     test('nested array dots', () => {
-      const events = collectEvents('[[1,2]]');
+      const events = collectEvents('[[1,2]]', [EACH, EACH]);
       expect(events).toContainEqual([1, '0.0']);
       expect(events).toContainEqual([2, '0.1']);
     });
     test('object array combined', () => {
-      const events = collectEvents('{"items":[10,20]}');
+      const events = collectEvents('{"items":[10,20]}', ['items', EACH]);
       expect(events).toContainEqual([10, 'items.0']);
       expect(events).toContainEqual([20, 'items.1']);
     });
     test('deeply nested', () => {
-      const events = collectEvents('{"a":{"b":{"c":42}}}');
+      const events = collectEvents('{"a":{"b":{"c":42}}}', ['a', 'b', 'c']);
       expect(events).toContainEqual([42, 'a.b.c']);
     });
   });
@@ -246,7 +214,7 @@ describe.each(ATTEMPTS)('$id $name', (a) => {
     test('[1!2]', () => expect(() => parse('[1!2]')).toThrow());
     test('invalid utf8', () => {
       const bytes = new Uint8Array([0x22, 0xc3, 0x00, 0x22]);
-      const parser = jsonOverTime(() => {});
+      const parser = selectJson([], () => {});
       expect(() => {
         parser.onChunk(bytes);
         parser.onDone();
@@ -255,236 +223,46 @@ describe.each(ATTEMPTS)('$id $name', (a) => {
   });
 });
 
-// Plan-13 / plan-17 specific: attempts that bypass Number(TextDecoder.decode())
-// must produce the exact same double as JSON.parse for every input — including
-// overflow fallback, fractional precision, very large/small exponents, and -0.
-// v17 additionally builds the string itself (asciiToString), so it must match
-// on token shapes that exercise every arm of its length switch. Higher numRuns
-// here to exercise the boundary cases the property test cares about.
-describe.each([
-  ['v13', jsonOverTimeV13],
-  ['v17', jsonOverTimeV17],
-])('%s — number decoder exactness', (_id, factory) => {
-  function parseV13Number(jsonNumberStr: string): unknown {
-    const events: unknown[] = [];
-    const parser = factory((value) => events.push(value));
-    parser.onChunk(encoder.encode(jsonNumberStr));
-    parser.onDone();
-    return events[events.length - 1];
-  }
-
-  test('preserves -0', () => {
-    expect(Object.is(parseV13Number('-0'), -0)).toBe(true);
-  });
-
-  test('preserves -0.0', () => {
-    expect(Object.is(parseV13Number('-0.0'), -0)).toBe(true);
-  });
-
-  test('integer at MAX_SAFE_INTEGER + 2 falls back correctly', () => {
-    // 9007199254740993 is 2^53 + 1, not exactly representable; JSON.parse
-    // returns 9007199254740992. Our fallback must match.
-    expect(parseV13Number('9007199254740993')).toBe(9007199254740992);
-  });
-
-  test('17-digit integer matches JSON.parse', () => {
-    expect(parseV13Number('12345678901234567')).toBe(JSON.parse('12345678901234567'));
-  });
-
-  test('very large exponent (1e308) falls back', () => {
-    expect(parseV13Number('1e308')).toBe(1e308);
-  });
-
-  test('very small exponent (1e-308)', () => {
-    expect(parseV13Number('1e-308')).toBe(1e-308);
-  });
-
-  test('subnormal 5e-324', () => {
-    expect(parseV13Number('5e-324')).toBe(5e-324);
-  });
-
-  test('exact-power-of-10 boundary 1e22', () => {
-    expect(parseV13Number('1e22')).toBe(1e22);
-  });
-
-  test('one beyond exact range 1e23 falls back', () => {
-    expect(parseV13Number('1e23')).toBe(1e23);
-  });
-
-  test('15-digit fractional', () => {
-    expect(parseV13Number('1.234567890123456')).toBe(JSON.parse('1.234567890123456'));
-  });
-
-  test('16-digit fractional falls back', () => {
-    expect(parseV13Number('1.2345678901234567')).toBe(JSON.parse('1.2345678901234567'));
-  });
-
-  test('overflow to Infinity (1e309)', () => {
-    expect(parseV13Number('1e309')).toBe(JSON.parse('1e309'));
-  });
-
-  test('underflow to 0 (1e-330)', () => {
-    expect(parseV13Number('1e-330')).toBe(JSON.parse('1e-330'));
-  });
-
-  test('0.1 is not re-derived by arithmetic', () => {
-    expect(parseV13Number('0.1')).toBe(0.1);
-  });
-
-  test('largest finite double', () => {
-    expect(parseV13Number('1.7976931348623157e308')).toBe(1.7976931348623157e308);
-  });
-
-  test('18-digit significand', () => {
-    expect(parseV13Number('123456789012345678')).toBe(JSON.parse('123456789012345678'));
-  });
-
-  test('long leading-zero run in the fraction', () => {
-    const s = '0.000000000000000000000001';
-    expect(parseV13Number(s)).toBe(JSON.parse(s));
-  });
-
-  test('token longer than the asciiToString switch (25+ chars)', () => {
-    const s = '-1.234567890123456789e-300';
-    expect(parseV13Number(s)).toBe(JSON.parse(s));
-  });
-
-  test('every token length from 1 to 26 matches JSON.parse', () => {
-    // Walks each arm of v17's fromCharCode length switch, plus the decode()
-    // default beyond it.
-    for (let len = 1; len <= 26; len++) {
-      const s = len === 1 ? '7' : len === 2 ? '42' : '1.' + '3'.repeat(len - 2);
-      expect(s).toHaveLength(len);
-      expect(Object.is(parseV13Number(s), JSON.parse(s))).toBe(true);
-    }
-  });
-
-  test('property: random doubles match JSON.parse exactly', () => {
-    // JSON.stringify(-0) === '0', so we compare against JSON.parse(s),
-    // not the original n — that's the round-trip JSON actually permits.
-    fc.assert(
-      fc.property(fc.double({ noNaN: true, noDefaultInfinity: true }), (n) => {
-        const s = JSON.stringify(n);
-        return Object.is(parseV13Number(s), JSON.parse(s));
-      }),
-      { numRuns: 1000 },
-    );
-  });
-
-  test('property: random integers match JSON.parse exactly', () => {
-    fc.assert(
-      fc.property(fc.integer(), (n) => {
-        const s = JSON.stringify(n);
-        return Object.is(parseV13Number(s), JSON.parse(s));
-      }),
-      { numRuns: 1000 },
-    );
-  });
-
-  test('property: arbitrary JSON round-trips through stringify', () => {
-    fc.assert(
-      fc.property(fc.json(), (json) => {
-        const events: unknown[] = [];
-        const parser = factory((value) => events.push(value));
-        parser.onChunk(encoder.encode(json));
-        parser.onDone();
-        const parsed = events[events.length - 1];
-        return JSON.stringify(parsed) === json;
-      }),
-      { numRuns: 1000 },
-    );
-  });
+test.each([
+  '-0',
+  '-0.0',
+  '9007199254740993',
+  '12345678901234567',
+  '1e308',
+  '1e-308',
+  '5e-324',
+  '1e22',
+  '1e23',
+  '1.234567890123456',
+  '1.2345678901234567',
+  '1e309',
+  '1e-330',
+  '0.1',
+  '1.7976931348623157e308',
+  '123456789012345678',
+  '0.000000000000000000000001',
+  '-1.234567890123456789e-300',
+])('matches JSON.parse for %s', (number) => {
+  expect(parseChunked(number)).toBe(JSON.parse(number));
 });
 
-// Plan-18 specific: the string-value intern table is direct-mapped, so a slot
-// can hold a different value that merely hashes to the same bucket. The
-// byte-compare on hit is what keeps that safe, and the byte-length gate has to
-// be measured in UTF-8 bytes rather than characters. These exercise both.
-describe.each([
-  ['v18', jsonOverTimeV18],
-  ['v19', jsonOverTimeV19],
-])('%s — string-value intern table', (_id, factory) => {
-  function parseV18(json: string): unknown {
-    const events: unknown[] = [];
-    const parser = factory((value) => events.push(value));
-    parser.onChunk(encoder.encode(json));
-    parser.onDone();
-    return events[events.length - 1];
-  }
+test('round-trips arbitrary doubles and integers exactly', () => {
+  fc.assert(
+    fc.property(fc.oneof(fc.double({ noNaN: true, noDefaultInfinity: true }), fc.integer()), (value) => {
+      const json = JSON.stringify(value);
+      return Object.is(parse(json), JSON.parse(json));
+    }),
+    { numRuns: 1000 },
+  );
+});
 
-  test('repeated values round-trip (cache hits)', () => {
-    const doc = JSON.stringify(Array.from({ length: 500 }, (_, i) => `v${i % 7}`));
-    expect(JSON.stringify(parseV18(doc))).toBe(doc);
-  });
-
-  test('multi-byte values round-trip on repeat', () => {
-    const samples = ['日本語テキスト', 'Ελληνικά', 'Русский', '🚀✨🌍', 'Ñoño façade'];
-    const doc = JSON.stringify(Array.from({ length: 500 }, (_, i) => samples[i % samples.length]));
-    expect(JSON.stringify(parseV18(doc))).toBe(doc);
-  });
-
-  test('values either side of the byte gate round-trip', () => {
-    // Gate is 64 UTF-8 bytes. 'é' is 2 bytes, so these straddle it in bytes
-    // while looking identical in character count.
-    for (const bytes of [63, 64, 65, 66]) {
-      const ascii = 'a'.repeat(bytes);
-      const multi = 'é'.repeat(Math.floor(bytes / 2));
-      for (const v of [ascii, multi]) {
-        const doc = JSON.stringify([v, v, v]);
-        expect(JSON.stringify(parseV18(doc))).toBe(doc);
-      }
-    }
-  });
-
-  test('distinct values sharing a table slot do not alias', () => {
-    // 4096 slots: values are pushed through far more distinct strings than
-    // slots, so collisions are guaranteed. Every one must still round-trip.
-    const doc = JSON.stringify(Array.from({ length: 20_000 }, (_, i) => `value-number-${i}`));
-    expect(JSON.stringify(parseV18(doc))).toBe(doc);
-  });
-
-  test('escaped and control-character values round-trip on repeat', () => {
-    const doc = JSON.stringify(Array.from({ length: 200 }, () => 'a\tb\nc"d\\e\u0001f'));
-    expect(JSON.stringify(parseV18(doc))).toBe(doc);
-  });
-
-  test('repeated values share one string object (documented behaviour change)', () => {
-    const events: string[] = [];
-    const parser = factory((value) => {
-      if (typeof value === 'string') events.push(value);
-    });
-    parser.onChunk(encoder.encode('["repeated","repeated"]'));
-    parser.onDone();
-    // Not a correctness requirement — strings are immutable — but it is an
-    // observable difference from every prior attempt, so it is pinned here.
-    expect(events[0]).toBe(events[1]);
-  });
-
-  test('low-redundancy input still parses after the table switches off', () => {
-    // v19 samples the first 4,096 eligible values and disables the table below
-    // a 60% hit rate. This runs well past that window with all-distinct values,
-    // so the disable path is exercised and must not change any result.
-    const doc = JSON.stringify(Array.from({ length: 10_000 }, (_, i) => `distinct-value-${i}`));
-    expect(JSON.stringify(parseV18(doc))).toBe(doc);
-  });
-
-  test('values seen before and after the sampling window round-trip', () => {
-    const vals = Array.from({ length: 9_000 }, (_, i) => (i % 2 === 0 ? `u${i}` : 'repeated'));
-    const doc = JSON.stringify(vals);
-    expect(JSON.stringify(parseV18(doc))).toBe(doc);
-  });
-
-  test('property: arbitrary JSON round-trips through stringify', () => {
-    fc.assert(
-      fc.property(fc.json(), (json) => JSON.stringify(parseV18(json)) === json),
-      { numRuns: 1000 },
-    );
-  });
-
-  test('property: arbitrary unicode JSON round-trips', () => {
-    fc.assert(
-      fc.property(fc.json({ stringUnit: 'binary' }), (json) => JSON.stringify(parseV18(json)) === json),
-      { numRuns: 1000 },
-    );
-  });
+test('streams repeated, distinct and long strings without truncation', () => {
+  const values = Array.from({ length: 10_000 }, (_, i) => (i % 2 === 0 ? String(i) : 'Ελληνικά'));
+  values.push('a'.repeat(65537), '日'.repeat(30000));
+  const seen: JsonValue[] = [];
+  const parser = selectValues([EACH], (value) => seen.push(value));
+  const input = encoder.encode(JSON.stringify(values));
+  for (let i = 0; i < input.length; i += 511) parser.onChunk(input.subarray(i, i + 511));
+  parser.onDone();
+  expect(seen).toStrictEqual(values);
 });

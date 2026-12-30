@@ -1,27 +1,11 @@
 import * as fc from 'fast-check';
 import type { JsonValue } from 'type-fest';
 import { describe, expect, test } from 'vitest';
-import { EACH, selectJson as current, selectValues, type Selector } from './index.js';
-import { EACH as v20Each, selectJson as v20 } from './attempts/v20-native-slices.js';
-
+import { EACH, selectJson, selectValues, type Selector } from './index.js';
 const encoder = new TextEncoder();
 type Event = [JsonValue, string];
 
-const baseline: typeof current = (selector, emit, limit) =>
-  v20(
-    selector.map((s) => {
-      if (s === EACH) return v20Each;
-      if (typeof s === 'string') return s;
-      throw new TypeError('v20 does not support pick()');
-    }),
-    emit,
-    typeof limit === 'number' ? limit : limit?.maxChars,
-  );
-
-describe.each([
-  ['v20', baseline],
-  ['public', current],
-] as const)('%s selection', (_, selectJson) => {
+describe('selectJson', () => {
   function collect(json: string, selector: Selector, size = 1, limit?: number): Event[] {
     const events: Event[] = [];
     const parser = selectJson(selector, (value, path) => events.push([value, path]), limit);
@@ -337,7 +321,7 @@ describe('selectValues', () => {
 
   test('preserves path arguments for selectJson listeners with a default parameter', () => {
     const paths: string[] = [];
-    const parser = current([EACH], (_v, path = 'missing') => paths.push(path));
+    const parser = selectJson([EACH], (_v, path = 'missing') => paths.push(path));
     parser.onChunk(encoder.encode('[null,true]'));
     parser.onDone();
     expect(paths).toEqual(['0', '1']);
@@ -351,7 +335,7 @@ describe('incremental keys and literals', () => {
     );
     for (let i = 0; i <= bytes.length; i++) {
       const events: Event[] = [];
-      const parser = current(['id'], (value, path) => events.push([value, path]));
+      const parser = selectJson(['id'], (value, path) => events.push([value, path]));
       parser.onChunk(bytes.subarray(0, i));
       parser.onChunk(bytes.subarray(i));
       parser.onDone();
@@ -434,7 +418,7 @@ describe('skipped array items', () => {
     const bytes = encoder.encode('{"skip":' + skipped + ',"result":1,"extra":' + skipped + ',"result":2}');
     for (const maxWindowBytes of [1, 5, 31, 128, 1024, 65536]) {
       const events: Event[] = [];
-      const parser = current(['result'], (v, path) => events.push([v, path]), { maxChars: 1, maxWindowBytes });
+      const parser = selectJson(['result'], (v, path) => events.push([v, path]), { maxChars: 1, maxWindowBytes });
       parser.onChunk(bytes);
       parser.onDone();
       expect(events).toStrictEqual([
@@ -459,7 +443,7 @@ describe('skipped array items', () => {
 
   test('counts primitive positions in arrays on the selected path', () => {
     const events: Event[] = [];
-    const parser = current([EACH, 'id'], (v, path) => events.push([v, path]));
+    const parser = selectJson([EACH, 'id'], (v, path) => events.push([v, path]));
     parser.onChunk(encoder.encode('[' + '1,null,"str",true,'.repeat(140) + '{"id":42}]'));
     parser.onDone();
     expect(events).toStrictEqual([[42, '560.id']]);
@@ -474,7 +458,7 @@ describe('short windows of selected items', () => {
     const expected = rows.flatMap((row, i) => row.map((v, j) => [v, 'rows.' + i + '.' + j]));
     for (const maxWindowBytes of [63, 64, 65, 128, 255, 256, 511, 512]) {
       const events: Event[] = [];
-      const parser = current(['rows', EACH, EACH], (v, path) => events.push([v, path]), { maxWindowBytes });
+      const parser = selectJson(['rows', EACH, EACH], (v, path) => events.push([v, path]), { maxWindowBytes });
       parser.onChunk(bytes);
       parser.onDone();
       expect(events).toStrictEqual(expected);
@@ -518,7 +502,7 @@ describe('split array elements', () => {
     const bytes = encoder.encode(JSON.stringify(rows));
     for (const maxWindowBytes of [512, 1009, 65536]) {
       const events: Event[] = [];
-      const parser = current([EACH], (v, path) => events.push([v, path]), { maxWindowBytes });
+      const parser = selectJson([EACH], (v, path) => events.push([v, path]), { maxWindowBytes });
       parser.onChunk(bytes);
       parser.onDone();
       expect(events).toStrictEqual(rows.map((row, i) => [row, String(i)]));
@@ -527,7 +511,7 @@ describe('split array elements', () => {
 
   test('keeps fragmented input intact across batch success, fallback and parser reuse', () => {
     const events: Event[] = [];
-    const parser = current(['items', EACH], (value, path) => events.push([value, path]));
+    const parser = selectJson(['items', EACH], (value, path) => events.push([value, path]));
     const nested = Array.from({ length: 300 }, (_, id) => ({ id }));
     for (const length of [30, 31, 32, 33, 1054, 1055, 1056, 2112]) {
       const text = 'a'.repeat(length);
@@ -565,7 +549,7 @@ describe('split array elements', () => {
     const bytes = encoder.encode('[' + raw);
     for (let i = 1; i < bytes.length; i++) {
       const events: Event[] = [];
-      const parser = current([EACH], (v, path) => events.push([v, path]), raw.length);
+      const parser = selectJson([EACH], (v, path) => events.push([v, path]), raw.length);
       parser.onChunk(bytes.subarray(0, i));
       expect(events).toHaveLength(0);
       parser.onChunk(bytes.subarray(i));
@@ -605,7 +589,7 @@ describe('split array elements', () => {
     }
     const key = pad + pad + '"';
     const events: Event[] = [];
-    const parser = current([key], (value, path) => events.push([value, path]));
+    const parser = selectJson([key], (value, path) => events.push([value, path]));
     for (const chunk of ['{"skip":"', pad, pad + '\\"","', pad, pad + '\\u0022":42}' + ' '.repeat(64)]) {
       parser.onChunk(encoder.encode(chunk));
     }
@@ -627,7 +611,7 @@ describe('split array elements', () => {
 
   test('preserves indexes and delivery when the next batch starts inside a string escape', () => {
     const events: Event[] = [];
-    const parser = current(['items', EACH], (v, path) => events.push([v, path]));
+    const parser = selectJson(['items', EACH], (v, path) => events.push([v, path]));
     parser.onChunk(encoder.encode(prefix + '{"id":1,"nested":[{"s":"\\u00'));
     expect(events).toHaveLength(80);
     parser.onChunk(encoder.encode('22}["}]}' + tail));

@@ -1,15 +1,12 @@
-// Run each implementation in its own process to keep JIT feedback independent.
+// Run each selection in its own process to keep JIT feedback independent.
 // Usage: pnpm run bench:select [chunk bytes] [odd number of timed runs] [--properties | --pick | --utf8 | --split | --scan]
-import { deepStrictEqual } from 'node:assert';
 import { spawnSync } from 'node:child_process';
 import type { JsonObject, JsonValue } from 'type-fest';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { jsonOverTimeV19 } from '../attempts/v19-value-intern-arena.js';
-import * as v20 from '../attempts/v20-native-slices.js';
 import { EACH, pick, selectJson, type JsonListener, type JsonParser } from '../index.js';
 import { getSelectionFixture } from './lib/fixtures.js';
-import { selectEvents } from './lib/comparison.js';
+import { checkOutput, median } from './lib/workloads.js';
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -23,7 +20,7 @@ const { values, positionals } = parseArgs({
 });
 if (Object.values(values).filter(Boolean).length > 1)
   throw new Error('Choose one of --pick, --properties, --utf8, --split or --scan');
-const [sizeArg, runsArg, fixture, selection, implementation] = positionals;
+const [sizeArg, runsArg, fixture, selection = 'rows'] = positionals;
 const chunkSize = Number(sizeArg ?? 65536);
 const runs = Number(runsArg ?? 7);
 if (!Number.isSafeInteger(chunkSize) || chunkSize < 1 || !Number.isSafeInteger(runs) || runs < 1 || !(runs % 2))
@@ -31,19 +28,16 @@ if (!Number.isSafeInteger(chunkSize) || chunkSize < 1 || !Number.isSafeInteger(r
 
 if (!fixture) {
   console.log(`${process.version} ${process.arch}, ${chunkSize}-byte chunks, ${runs} timed runs per process`);
-  console.log('fixture\tselection\tparser\tcount\tmedian ms\tmin ms\tmax ms\tops/s\tMB/s\tfirst ms\tlive Δ MiB');
+  console.log('fixture\tselection\tcount\tmedian ms\tmin ms\tmax ms\tops/s\tMB/s\tfirst ms\tlive Δ MiB');
   for (const [name, fields] of Object.entries(cases())) {
     for (const field of fields) {
-      const parsers = implementations(field);
-      for (const parser of parsers) {
-        const child = spawnSync(
-          process.execPath,
-          ['--expose-gc', fileURLToPath(import.meta.url), String(chunkSize), String(runs), name, field, parser],
-          { stdio: 'inherit' },
-        );
-        if (child.error) throw child.error;
-        if (child.status !== 0) throw new Error(`Benchmark failed for ${name} ${field} ${parser}`);
-      }
+      const child = spawnSync(
+        process.execPath,
+        ['--expose-gc', fileURLToPath(import.meta.url), String(chunkSize), String(runs), name, field],
+        { stdio: 'inherit' },
+      );
+      if (child.error) throw child.error;
+      if (child.status !== 0) throw new Error(`Benchmark failed for ${name} ${field}`);
     }
   }
 } else {
@@ -86,73 +80,16 @@ function cases(): Record<string, string[]> {
   };
 }
 
-function implementations(field: string) {
-  if (values.pick) return ['separate', 'manual', 'pick'];
-  if (values.properties || values.utf8 || values.split || values.scan) return ['current'];
-  return field === 'rows' ? ['native', 'v19', 'v20', 'current'] : ['v19', 'v20', 'current'];
-}
-
-// All benchmark records contain each requested key exactly once. Deliver an
-// equivalent object and its index in all three modes, including assembly time.
-function createPicker(fields: string, emit: JsonListener): JsonParser {
-  const payload = fields === 'id+actor+payload';
-  if (implementation === 'pick') {
-    return selectJson([EACH, payload ? pick('id', 'actor', 'payload') : pick('id', 'actor')], emit);
-  }
-  if (implementation === 'manual') {
-    return selectJson([EACH], (value, path) => {
-      const row = value as JsonObject;
-      emit(
-        payload
-          ? { id: row['id']!, actor: row['actor']!, payload: row['payload']! }
-          : { id: row['id']!, actor: row['actor']! },
-        path,
-      );
-    });
-  }
-  const keys = fields.split('+');
-  const pending = new Map<string, JsonObject>();
-  const parsers = keys.map((key) =>
-    selectJson([EACH, key], (value, path) => {
-      const index = path.slice(0, path.indexOf('.'));
-      const row = pending.get(index) ?? {};
-      row[key] = value;
-      if (row['id'] !== undefined && row['actor'] !== undefined && (!payload || row['payload'] !== undefined)) {
-        pending.delete(index);
-        emit(row, index);
-      } else pending.set(index, row);
-    }),
-  );
-  return {
-    onChunk(bytes) {
-      for (const parser of parsers) parser.onChunk(bytes);
-    },
-    onDone() {
-      for (const parser of parsers) parser.onDone();
-      if (pending.size) throw new Error('Unmatched fields');
-    },
-  };
-}
-
 function createParser(emit: JsonListener): JsonParser {
-  const key = selection === 'rows' ? '' : selection!;
-  if (key.includes('+')) return createPicker(key, emit);
-  if (implementation === 'current') return selectJson(key ? [EACH, key] : [EACH], emit);
-  if (implementation === 'v20') return v20.selectJson(key ? [v20.EACH, key] : [v20.EACH], emit);
-  return jsonOverTimeV19(selectEvents(key, emit));
+  if (selection === 'rows') return selectJson([EACH], emit);
+  if (!selection.includes('+')) return selectJson([EACH, selection], emit);
+  const [first, ...rest] = selection.split('+');
+  return selectJson([EACH, pick(first!, ...rest)], emit);
 }
 
 function liveHeap(): number {
   globalThis.gc!();
   return process.memoryUsage().heapUsed;
-}
-
-function median(samples: number[]): number {
-  return samples.sort((a, b) => a - b)[samples.length >> 1]!;
-}
-
-function isRecord(value: JsonValue | undefined): value is JsonObject {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function measure() {
@@ -162,29 +99,21 @@ function measure() {
     const start = performance.now();
     let count = 0;
     let first = 0;
-    if (implementation === 'native') {
-      const rows = JSON.parse(new TextDecoder().decode(bytes));
-      first = performance.now() - start;
-      sample?.();
-      count = rows.length;
-    } else {
-      const parser = createParser(() => {
-        if (count++ === 0) first = performance.now() - start;
-      });
-      for (let i = 0; i < bytes.length; i += chunkSize) {
-        if (sample && i + chunkSize >= bytes.length) sample();
-        parser.onChunk(bytes.subarray(i, i + chunkSize));
-      }
-      parser.onDone();
+    const parser = createParser(() => {
+      if (count++ === 0) first = performance.now() - start;
+    });
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      if (sample && i + chunkSize >= bytes.length) sample();
+      parser.onChunk(bytes.subarray(i, i + chunkSize));
     }
+    parser.onDone();
     const elapsed = performance.now() - start;
     if (count !== expected) throw new Error(`Expected ${expected} matches, got ${count}`);
     return { first, elapsed };
   }
 
   for (let i = 0; i < 3; i++) run();
-  // Untimed samples just before the final chunk, or while the native result
-  // is live. These exclude the fixture, transient garbage and external buffers.
+  // Sample live heap before the final chunk, outside the timed runs.
   const deltas: number[] = [];
   for (let i = 0; i < 3; i++) {
     const before = liveHeap();
@@ -196,36 +125,26 @@ function measure() {
   const timings = Array.from({ length: runs }, () => run());
   const times = timings.map((t) => t.elapsed);
   const ms = median(times);
-  const keys = selection?.includes('+') ? selection.split('+') : undefined;
-  if (keys || implementation === 'current') {
-    // Keep the reference document and comparison work out of timed and heap samples.
-    const rows: JsonValue[] = JSON.parse(json);
-    const field = keys || selection === 'rows' ? undefined : selection;
-    let i = 0;
-    const parser = createParser((row, path) => {
-      const source = rows[i];
-      deepStrictEqual(path, field ? i + '.' + field : String(i));
-      i++;
-      if (!keys && !field) return deepStrictEqual(row, source);
-      if (!isRecord(source)) throw new Error('Expected an object');
-      if (keys) deepStrictEqual(row, Object.fromEntries(keys.map((key) => [key, source[key]])));
-      else if (field) deepStrictEqual(row, source[field]);
-    });
-    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-      parser.onChunk(bytes.subarray(offset, offset + chunkSize));
-    }
+  // Compare complete results only after all timing and heap measurements.
+  const rows: JsonValue[] = JSON.parse(json);
+  const keys = selection.includes('+') ? selection.split('+') : undefined;
+  const field = keys || selection === 'rows' ? undefined : selection;
+  const expectedRows = keys
+    ? rows.map((row) => Object.fromEntries(keys.map((key) => [key, (row as JsonObject)[key]!])))
+    : rows;
+  checkOutput(expectedRows, field, (emit) => {
+    const parser = createParser(emit);
+    for (let i = 0; i < bytes.length; i += chunkSize) parser.onChunk(bytes.subarray(i, i + chunkSize));
     parser.onDone();
-    deepStrictEqual(i, expected);
-  }
+  });
   console.log(
     [
       fixture,
       selection,
-      implementation,
       expected,
       ms.toFixed(2),
-      times[0]!.toFixed(2),
-      times.at(-1)!.toFixed(2),
+      Math.min(...times).toFixed(2),
+      Math.max(...times).toFixed(2),
       (1000 / ms).toFixed(2),
       (bytes.length / ms / 1000).toFixed(1),
       median(timings.map((t) => t.first)).toFixed(3),

@@ -17,10 +17,13 @@ if you already have the bytes. Both adapters read on demand. Cancelling the
 output stream cancels the source. The adapters can queue the events from
 one input window and hold the current chunk while the consumer catches up.
 
+Every API takes a [selector](#choosing-a-selector). Use `[EACH]` to stream
+the elements of an array or `[]` to receive the complete document once.
+
 ## Values without paths
 
 When you only need the data, use the values-only APIs. They skip building
-path strings and `[value, path]` pairs. All require a selector. The same
+path strings and `[value, path]` pairs. The same
 selection rules, size limit and error handling apply.
 
 | Delivery                         | With paths          | Values only              |
@@ -54,7 +57,7 @@ argument. `selectJson` always supplies the path, regardless of listener arity.
 
 When each chunk contains many matches, use `batchesFromFetch` or
 `batchesFromStream` to handle several events per asynchronous read.
-Both require a selector. Each batch is a fresh, nonempty array of the same
+Each batch is a fresh, nonempty array of the same
 `[value, path]` pairs you would receive from `fromFetch` or `fromStream`.
 
 ```ts
@@ -97,7 +100,7 @@ const stream = await valueBatchesFromFetch(fetch('/events.json'), [EACH], {
 });
 ```
 
-Pass `{ adaptiveWindows: false }` to restore the previous fixed 64 KiB
+Pass `{ adaptiveWindows: false }` to use fixed 64 KiB
 windows, or combine it with `maxWindowBytes` to set another fixed size.
 The synchronous callback APIs always use fixed windows. A smaller window
 can deliver earlier batches before a syntax error later in the same chunk.
@@ -155,7 +158,7 @@ value wins, as it does inside a whole object parsed by `JSON.parse`.
 The size limit applies to each requested property's JSON value, including
 each occurrence of a duplicate. The parser can skip a much larger sibling.
 It holds the picked fields for the current object until delivery. Native
-batches can temporarily materialize other fields within a window.
+batches can temporarily materialise other fields within a window.
 
 ## Choosing a selector
 
@@ -202,7 +205,7 @@ reused after a successful `onDone()`. Discard it after an error. A later
 syntax error can occur after earlier matches have been delivered.
 
 The optional third argument to `selectJson`, `selectValues` or any stream
-adapter with a selector accepts a numeric match size limit or an object
+adapter accepts a numeric match size limit or an object
 with `maxChars` and `maxWindowBytes`. Stream adapters also accept
 `adaptiveWindows` and `coalesce`. Each match can
 contain up to 1,048,576 UTF-16 code units of JSON source by default.
@@ -219,75 +222,3 @@ of that value.
 
 Memory use depends on the window, nesting depth, selector, largest match
 and anything your listener retains.
-
-For the original event stream, use `jsonOverTime(listener)` or omit the
-selector from `fromFetch` or `fromStream`. This mode emits descendants before
-their parents, builds the full document and uses null-prototype objects.
-It can truncate strings longer than 65,536 UTF-8 bytes.
-Use an explicit selector for bounded streaming and strict end-of-input checks.
-
-## Benchmarks
-
-Run `pnpm run bench` in a full Git clone to compare all 32 parser versions.
-Use `pnpm run bench --list` to see the versions and workloads, or
-`pnpm run bench --verify` to check every value and path without timing.
-
-The [comparison](BENCHMARKS.md#comparing-all-versions) reports throughput,
-time to first result and peak memory. Versions with identical callback
-parsers share a row. Native `JSON.parse` appears separately because it
-needs the complete document.
-
-### Stream delivery
-
-Run `pnpm run bench:streams` to compare callbacks, individual events and
-batches with and without paths. It measures stream delivery through an in-memory response,
-including iteration, first-result latency and process peak RSS. To vary
-chunk size and timed runs, use `pnpm run bench:streams 16384 15`.
-Compare coalescing on and off with `pnpm run bench:streams 1024 7 --coalesce`.
-Add `--burst 8` to deliver eight chunks per event loop turn.
-Use `pnpm run bench:streams 65536 9 --windows 65536` to compare fixed
-and adaptive delivery with the same byte ceiling. Add `--reverse` to
-repeat in the opposite order.
-
-### Selection
-
-Run `pnpm run bench:select` for the selection benchmarks. To change chunk
-size and the number of timed runs, use e.g. `pnpm run bench:select 16384 15`.
-Each combination gets its own Node process. The defaults are 65,536-byte
-chunks, three warmups, three untimed heap measurements and seven timed runs.
-
-- v19 filters the original all-events parser to the requested paths.
-- v20 parses one selected slice at a time.
-- `current` is the public selector with validated batching.
-- Native decodes the complete UTF-8 input and parses it in one call.
-
-Run `pnpm run bench:select 65536 9 --properties` to focus on property
-selection with the public parser. It compares whole records, individual
-fields, repeated names at different depths and short keys in compact JSON.
-Use `pnpm run bench:select 65536 9 --pick` to compare picking two or three
-fields with projecting whole records and joining separate selectors.
-
-Run `pnpm run bench:select 4 9 --utf8` to measure short input chunks.
-Each document contains 4,096 records at identical byte offsets. Only the
-text changes between ASCII, mixed and multibyte inputs. Timings include
-selection and callback delivery. A separate pass checks every value and
-path against `JSON.parse`.
-
-Run `pnpm run bench:select 128 9 --split` to exercise values that span
-chunks. It measures short and long records, selecting plain or escaped
-text, and selecting an ID while skipping the text. Try 1,024 and 65,536
-bytes to see how the cost changes as fewer values cross chunk boundaries.
-
-Run `pnpm run bench:select 1024 9 --scan` to measure selecting IDs after
-large arrays, matching keys that repeat at different depths and reading
-arrays of numbers, literals, strings or nested arrays. Try 128 and 256
-bytes for short runs of primitives. The selector benchmarks check each
-value and path from the current parser in a separate untimed pass.
-
-The table reports median, minimum and maximum document time, throughput,
-median time to first result and the change in live JS heap after GC just
-before the last chunk (or with the complete native result live). Heap deltas
-exclude input bytes, external buffers and transient allocations. They can
-fluctuate around zero and do not measure peak memory.
-
-See [benchmark results and tradeoffs](BENCHMARKS.md) for previous experiments.

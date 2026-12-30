@@ -1,5 +1,4 @@
 import type { JsonValue } from 'type-fest';
-import { jsonOverTimeV19 } from './attempts/v19-value-intern-arena.js';
 import {
   createParser,
   selectJson,
@@ -30,7 +29,7 @@ function body(response: Response): ReadableStream<Uint8Array> {
 
 export async function fromFetch(
   fetchPromise: Promise<Response>,
-  selector?: Selector,
+  selector: Selector,
   options?: number | StreamOptions,
 ): Promise<ReadableStream<JsonEvent>> {
   return fromStream(body(await fetchPromise), selector, options);
@@ -62,14 +61,11 @@ export async function valueBatchesFromFetch(
 
 export function fromStream(
   source: ReadableStream<Uint8Array>,
-  selector?: Selector,
+  selector: Selector,
   options?: number | StreamOptions,
 ): ReadableStream<JsonEvent> {
   const settings = streamOptions(options);
-  return readItems(source, settings, (push) => {
-    const emit = (value: JsonValue, path: string) => push([value, path]);
-    return selector === undefined ? jsonOverTimeV19(emit) : selectJson(selector, emit, settings);
-  });
+  return readItems(source, settings, (push) => selectJson(selector, (value, path) => push([value, path]), settings));
 }
 
 export function valuesFromStream(
