@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { prepareEvents, writeFixture } from './fixture.js';
-import { methods, supported, type Method, type Sample, type Trial } from './measure.js';
+import { medians, methods, supported, type Method, type Sample, type Trial } from './measure.js';
 
 const { values } = parseArgs({
   options: {
@@ -61,17 +61,6 @@ function run(trial: Trial): Sample {
   return JSON.parse(child.stdout);
 }
 
-function medians(samples: Sample[]): Sample {
-  const median = (key: keyof Sample) => samples.map((s) => s[key]).sort((a, b) => a - b)[samples.length >> 1]!;
-  return {
-    firstMs: median('firstMs'),
-    lastByteMs: median('lastByteMs'),
-    totalMs: median('totalMs'),
-    tailMs: median('tailMs'),
-    peakMiB: median('peakMiB'),
-  };
-}
-
 const seed = new URL('../../../fixtures/large-file.json', import.meta.url);
 const events = prepareEvents(JSON.parse(readFileSync(seed, 'utf8')));
 const directory = mkdtempSync(join(tmpdir(), 'json-over-time-'));
@@ -81,7 +70,9 @@ process.once('exit', () => rmSync(directory, { recursive: true, force: true }));
 process.once('SIGINT', onSignal);
 process.once('SIGTERM', onSignal);
 const results = [];
-console.error(`${process.version} ${process.arch}, ${chunkSize}-byte chunks, ${runs} runs per case`);
+console.error(
+  `${process.version} ${process.arch}, ${chunkSize}-byte chunks, ${runs} ${runs === 1 ? 'run' : 'runs'} per case`,
+);
 for (const sizeMB of sizes) {
   const file = join(directory, 'events.json');
   const fixture = await writeFixture(file, sizeMB * 1_000_000, events);

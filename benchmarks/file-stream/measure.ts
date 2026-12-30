@@ -96,3 +96,14 @@ export async function measure({ fixture, method, rate, chunkSize }: Trial) {
 }
 
 export type Sample = Awaited<ReturnType<typeof measure>>;
+
+export function medians(samples: Sample[]): Sample {
+  const median = (key: keyof Sample) => samples.map((s) => s[key]).sort((a, b) => a - b)[samples.length >> 1]!;
+  return {
+    firstMs: median('firstMs'),
+    lastByteMs: median('lastByteMs'),
+    totalMs: median('totalMs'),
+    tailMs: median('tailMs'),
+    peakMiB: median('peakMiB'),
+  };
+}
