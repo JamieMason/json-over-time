@@ -1,7 +1,6 @@
 # json-over-time
 
-Process records from a JSON array as they arrive, or stream just the
-fields you need.
+Process records from a JSON array as they arrive, or stream just the fields you need.
 
 ```ts
 import { EACH, valuesFromFetch } from 'json-over-time';
@@ -12,12 +11,12 @@ for await (const login of logins) {
 }
 ```
 
-You can display the first actor's login while the rest of the response
-downloads. Change the selector to `[EACH]` to receive each complete event.
+You can display the first actor's login while the rest of the response downloads.
+Use `[EACH]` to receive each complete event instead.
 
 ## Benchmarks
 
-We streamed a 100 MB file at 25 MB/s through a local `Response`.
+We read a 100 MB file at 25 MB/s through a local `Response`.
 `json-over-time` delivered the first event **over four seconds earlier**
 than `response.json()`. Peak memory for the Node process was **82% lower**.
 
@@ -26,168 +25,42 @@ than `response.json()`. Peak memory for the Node process was **82% lower**.
 | `json-over-time`  |     3.48 ms |        4,001.07 ms |  108.44 MiB |
 | `response.json()` | 4,179.08 ms |        4,181.63 ms |  614.97 MiB |
 
-Both readers checked all 43,481 event IDs in order. The benchmark used
-`valueBatchesFromStream(response.body, [EACH])` to read complete events
-in batches. The file reader simulated bandwidth without network latency.
+Both readers checked all 43,481 event IDs in order.
+We streamed complete events with `valueBatchesFromStream(response.body, [EACH])`.
 
-These are medians of nine runs on Node 26.13.1 on an Apple M5 Pro.
-Across ten separate in-memory workloads, v32 recorded a geometric mean
-of 457.6 MB/s. See the [full results](BENCHMARKS.md) for files up to
-1 GB or run `pnpm run bench:suite` to repeat the measurements.
+These are medians from nine runs on Node 26.13.1 with an Apple M5 Pro.
+The test simulated bandwidth without network latency.
 
-[Selectors](#choosing-a-selector) · [Picking fields](#picking-several-properties) · [Values](#values-without-paths) · [Batches](#receiving-batches) · [Callbacks](#feeding-chunks-directly) · [Input windows](#tuning-input-windows)
+The current parser (v32) averaged 457.6 MB/s across ten in-memory tests (geometric mean).
+See the [full results](BENCHMARKS.md) or repeat the tests with `pnpm run bench:suite`.
+
+[Selectors](#choosing-a-selector) · [Picking fields](#picking-several-properties) · [Values and paths](#values-and-paths) · [Batches](#receiving-batches) · [Callbacks](#feeding-chunks-directly) · [Limits and errors](#size-limits-and-errors) · [Tuning](#tuning-input-windows)
 
 ## Choosing a selector
 
-Every parser takes a selector. Strings match literal object keys.
-`EACH` matches array elements.
+Every parser needs a selector, an array that tells it what to return.
+Use strings for exact property names and `EACH` for array elements.
 
-| Selector                              | What you receive                                                           |
-| ------------------------------------- | -------------------------------------------------------------------------- |
-| `[EACH]`                              | Every element of a top-level array                                         |
-| `['items', EACH]`                     | Each element of the root object's `items` array                            |
-| `[EACH, 'actor', 'login']`            | Each event's actor login                                                   |
-| `['items', EACH, pick('id', 'name')]` | One object with the requested fields per object in `items`                 |
-| `['data.v1', 'items', EACH, EACH]`    | Elements of nested arrays under the literal key `data.v1` and then `items` |
-| `[]`                                  | One complete root value, subject to the match size limit                   |
+| Selector                              | What you receive                                                                      |
+| ------------------------------------- | ------------------------------------------------------------------------------------- |
+| `[EACH]`                              | Every element of a top-level array                                                    |
+| `['items', EACH]`                     | Every element of the `items` array                                                    |
+| `[EACH, 'actor', 'login']`            | Each event's actor login                                                              |
+| `['items', EACH, pick('id', 'name')]` | Just `id` and `name` from each object in `items`                                      |
+| `['data.v1', 'items', EACH, EACH]`    | Each element of the nested arrays in `items` under the key `data.v1`                  |
+| `[]`                                  | The whole document as one value, subject to the [size limit](#size-limits-and-errors) |
 
-The parser skips missing properties and delivers explicit `null` values.
-Paths are dot-separated display strings, so keys containing dots or empty
-strings can make them ambiguous. Keep the selector as an array.
+The parser skips missing keys and returns explicit `null` values.
 
-A literal key selector delivers each matching occurrence in source order,
-including duplicate keys. Inside a selected object, ordinary `JSON.parse`
-semantics apply, including the last value winning for duplicate keys.
-For compact records where you need most fields, selecting the whole record
-with `[EACH]` and reading those fields in your callback can be faster.
+If a key repeats, selecting it returns every value in order.
+Selecting the whole object keeps the last value, as `JSON.parse()` does.
 
-## Values without paths
+### Picking several properties
 
-When you only need the data, use the values-only APIs. They skip building
-path strings and `[value, path]` pairs. The same selection rules, size
-limit and error handling apply.
-
-| Delivery                         | With paths          | Values only              |
-| -------------------------------- | ------------------- | ------------------------ |
-| Synchronous callback             | `selectJson`        | `selectValues`           |
-| Response, one match at a time    | `fromFetch`         | `valuesFromFetch`        |
-| Byte stream, one match at a time | `fromStream`        | `valuesFromStream`       |
-| Batches from a response          | `batchesFromFetch`  | `valueBatchesFromFetch`  |
-| Batches from a byte stream       | `batchesFromStream` | `valueBatchesFromStream` |
-
-For example, to process a large array of numbers in batches, iterate over
-the values directly.
+End the selector with `pick()` to keep several fields from each object.
 
 ```ts
-import { EACH, valueBatchesFromFetch } from 'json-over-time';
-
-const batches = await valueBatchesFromFetch(fetch('/readings.json'), [EACH]);
-let total = 0;
-for await (const batch of batches) {
-  for (const reading of batch) {
-    if (typeof reading === 'number') total += reading;
-  }
-}
-```
-
-Each match remains one value, including `null` and nested arrays.
-`selectValues(selector, listener)` calls the listener with exactly one
-argument. `selectJson` always supplies the path, regardless of listener arity.
-
-If you already have a `ReadableStream<Uint8Array>`, pass it to
-`valuesFromStream(source, selector)`. Use `fromStream(source, selector)`
-to receive `[value, path]` pairs. Both adapters read on demand.
-Cancelling the output stream cancels the source. While the consumer
-catches up, the adapter can hold the current chunk and queue matches
-from one input window.
-
-## Receiving batches
-
-When each chunk contains many matches, use `batchesFromFetch` or
-`batchesFromStream` to handle several events per asynchronous read.
-Each batch is a fresh, nonempty array of the same
-`[value, path]` pairs you would receive from `fromFetch` or `fromStream`.
-
-```ts
-import { EACH, batchesFromFetch } from 'json-over-time';
-
-const batches = await batchesFromFetch(fetch('/events.json'), [EACH]);
-for await (const batch of batches) {
-  for (const [event, path] of batch) {
-    console.log(path, event);
-  }
-}
-```
-
-By default the parser delivers completed matches after each input chunk or
-window, whichever ends first. It never waits for another chunk to fill a
-batch. An incomplete value carries over until it finishes. Batch sizes
-depend on the input, so avoid relying on a fixed number of events. If a
-window fails to parse, the stream rejects the read and discards that
-window's pending batch. Earlier batches may already have been consumed.
-
-## Tuning input windows
-
-Stream adapters start with up to 1 KiB of input so a large first chunk
-can produce a result quickly. They then use up to 64 KiB at a time.
-When many values fit into a window, the adapter reduces the next window
-to limit queued results. It estimates the size from recent matches and
-aims for at most 4,096 per window. The actual count can be higher when
-the data changes.
-
-Set `maxWindowBytes` to limit how many new input bytes the parser processes
-together. It accepts integers from 1 through 1,048,576. Smaller windows can
-reduce temporary allocations. Larger windows can help with large records
-but often increase peak memory. The source chunk, the current match and
-values your application retains can each exceed this limit.
-
-```ts
-const stream = await valueBatchesFromFetch(fetch('/events.json'), [EACH], {
-  maxWindowBytes: 32 * 1024,
-  maxChars: 2_000_000,
-});
-```
-
-Pass `{ adaptiveWindows: false }` to use fixed 64 KiB
-windows, or combine it with `maxWindowBytes` to set another fixed size.
-The synchronous callback APIs always use fixed windows. A smaller window
-can deliver earlier batches before a syntax error later in the same chunk.
-
-## Combining small input chunks
-
-For sources that send small chunks in bursts, pass `{ coalesce: true }`
-to any fetch or stream adapter. This gives the parser more complete array
-elements to pass to `JSON.parse` together.
-
-```ts
-import { EACH, valueBatchesFromFetch } from 'json-over-time';
-
-const batches = await valueBatchesFromFetch(fetch('/events.json'), [EACH], {
-  coalesce: true,
-  maxChars: 2_000_000,
-});
-```
-
-The first delivery follows the usual rules. After that, the adapter can
-combine up to 128 ready chunks within the current window. It allocates a
-reusable buffer of `maxWindowBytes` bytes on demand. If the next
-read is still pending after one microtask, it parses what it has and saves
-that read for later. A chunk larger than half the current window at the
-start of a read goes straight to the parser.
-
-Coalescing is off by default. It can change batch boundaries, increase
-temporary memory use and leave one source read outstanding while the
-consumer is paused. Keep it off for strict read-by-read demand or when
-chunks arrive one at a time with gaps.
-
-## Picking several properties
-
-End a selector with `pick(...names)` to receive one object per matching
-record. This works with callbacks and all stream adapters. The example
-selects two fields from each event in a top-level array.
-
-```ts
-import { EACH, pick, fromFetch } from 'json-over-time';
+import { EACH, fromFetch, pick } from 'json-over-time';
 
 const events = await fromFetch(fetch('/events.json'), [EACH, pick('id', 'actor')]);
 for await (const [event, path] of events) {
@@ -195,23 +68,49 @@ for await (const [event, path] of events) {
 }
 ```
 
-The parser emits the result when the object closes. The path identifies
-the original record. Arrays, primitives and `null` at that position are
-skipped. Missing properties are omitted, so an object with no requested
-fields yields `{}`. A present `null` is preserved. Each name is a literal
-own property, including names containing dots. Repeated names in the
-request are deduplicated. For duplicate keys in the input, the last
-value wins, as it does inside a whole object parsed by `JSON.parse`.
+Only objects match `pick()`. You receive the selected fields when each object closes.
 
-The size limit applies to each requested property's JSON value, including
-each occurrence of a duplicate. The parser can skip a much larger sibling.
-It holds the picked fields for the current object until delivery. Native
-batches can temporarily materialise other fields within a window.
+`pick()` keeps explicit `null` values, skips missing fields and returns `{}` if no fields match.
+Each field appears once, with its last value.
+
+## Values and paths
+
+`valuesFromFetch` gives you each value on its own.
+`fromFetch` gives you `[value, path]` pairs such as `['Ada', '0.actor.login']`.
+
+| Input and delivery               | Values only              | With paths          |
+| -------------------------------- | ------------------------ | ------------------- |
+| `fetch()`, one match at a time   | `valuesFromFetch`        | `fromFetch`         |
+| Byte stream, one match at a time | `valuesFromStream`       | `fromStream`        |
+| `fetch()`, in batches            | `valueBatchesFromFetch`  | `batchesFromFetch`  |
+| Byte stream, in batches          | `valueBatchesFromStream` | `batchesFromStream` |
+| Synchronous callback             | `selectValues`           | `selectJson`        |
+
+Paths separate keys and array indices with dots.
+Empty keys and keys containing dots can make paths ambiguous.
+
+The byte stream functions read a `ReadableStream<Uint8Array>` on demand.
+Cancelling the output stream cancels the source.
+
+## Receiving batches
+
+Each batch is a new, non-empty array of matches. If you select an array, it stays intact.
+
+```ts
+import { EACH, valueBatchesFromFetch } from 'json-over-time';
+
+const batches = await valueBatchesFromFetch(fetch('/events.json'), [EACH, 'id']);
+for await (const ids of batches) {
+  console.log(ids);
+}
+```
+
+Batch sizes vary. By default, the parser sends complete matches without waiting for another chunk.
 
 ## Feeding chunks directly
 
-Use `selectJson` to feed the parser UTF-8 chunks and receive matches in a
-synchronous callback.
+`selectJson` calls your function with `(value, path)` for each match.
+`selectValues` passes only the value and skips building paths.
 
 ```ts
 import { createReadStream } from 'node:fs';
@@ -226,26 +125,67 @@ for await (const bytes of createReadStream('data.json')) {
 parser.onDone();
 ```
 
-Call `onDone()` once at EOF, even if the final chunk looked complete. It
-finishes a root number and checks for incomplete input. A parser can be
-reused after a successful `onDone()`. Discard it after an error. A later
-syntax error can occur after earlier matches have been delivered.
+Call `onDone()` once after the last UTF-8 chunk.
+It finishes reading a top-level number and checks for incomplete input.
 
-The optional third argument to `selectJson`, `selectValues` or any stream
-adapter accepts a numeric match size limit or an object
-with `maxChars` and `maxWindowBytes`. Stream adapters also accept
-`adaptiveWindows` and `coalesce`. Each match can
-contain up to 1,048,576 UTF-16 code units of JSON source by default.
-Larger matches throw a `RangeError`. Use a deeper selector or increase
-the limit for larger records.
+Reuse the parser after `onDone()` succeeds. Discard it after an error.
 
-The selector scans in windows. It uses `JSON.parse` for complete strings,
-containers and batches of array elements. It converts individual numbers,
-booleans and `null` after validating their JSON syntax. If an element spans
-windows, the parser can include its buffered prefix in the next batch.
-Invalid escapes or control characters in a selected string, object or array
-may be reported when the value closes. Validation always precedes delivery
-of that value.
+## Size limits and errors
 
-Memory use depends on the window, nesting depth, selector, largest match
-and anything your listener retains.
+By default, a match longer than 1,048,576 UTF-16 code units causes a `RangeError`.
+The parser counts the original JSON text, including quotes and escapes.
+
+For large records, select a nested field or raise `maxChars`.
+Pass an options object or a number as the third argument.
+
+```ts
+import { EACH, valuesFromFetch } from 'json-over-time';
+
+const events = await valuesFromFetch(fetch('/events.json'), [EACH], { maxChars: 2_000_000 });
+```
+
+With `pick()`, the limit applies separately to each requested field, including each occurrence of a duplicate key.
+
+The parser validates each match before returning it.
+A syntax error can still stop the stream after you've received some matches.
+
+## Tuning input windows
+
+The parser processes each chunk in sections called windows. A value can span several windows.
+
+Set these options in the third argument. Only streams support `adaptiveWindows` and `coalesce`.
+
+| Option            | Default | When to change it                                                                       |
+| ----------------- | ------- | --------------------------------------------------------------------------------------- |
+| `maxWindowBytes`  | 65,536  | Smaller windows can reduce memory use. Choose a whole number from 1 to 1,048,576 bytes. |
+| `adaptiveWindows` | `true`  | Set to `false` for fixed windows. Callbacks always use fixed windows.                   |
+| `coalesce`        | `false` | Set to `true` if small chunks arrive in bursts.                                         |
+
+The source chunk, a single match and values you keep can each exceed the window size.
+
+<details>
+<summary>How windows affect delivery and memory</summary>
+
+By default, streams start with up to 1 KiB and adjust the window as they read.
+They aim for 4,096 matches or fewer per window, but the count can be higher.
+
+The parser can hold the current chunk and queue one window of matches.
+When it uses `JSON.parse()` for a batch, it may briefly hold fields outside your selection.
+
+By default, a batch ends at the next chunk or window boundary.
+If parsing fails, the stream rejects the read and discards that window's pending batch.
+
+</details>
+
+<details>
+<summary>Combining small input chunks</summary>
+
+After the first result, `coalesce` can combine up to 128 available chunks per window.
+It reuses a buffer of `maxWindowBytes` bytes.
+
+If the next chunk isn't ready, the parser processes the bytes it has.
+This can leave one read pending while your code pauses.
+
+Leave `coalesce` off if you need to control each read.
+
+</details>
